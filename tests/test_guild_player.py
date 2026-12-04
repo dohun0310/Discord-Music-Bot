@@ -312,3 +312,37 @@ async def test_playlist_autoload_feeds_queue():
         assert player.current.title.startswith("자동")
     finally:
         await player.destroy(notify=False)
+
+
+async def test_playlist_loads_next_batch_after_unplayable_only_batch():
+    class _UnplayableFirstResolver(_Resolver):
+        def __init__(self):
+            super().__init__()
+            self.starts = []
+
+        async def load_playlist_batch(self, url, start_index, requester):
+            self.starts.append(start_index)
+            if start_index == 11:  # 배치 전체가 재생 불가
+                return PlaylistBatch(tracks=[], entry_count=10)
+            if start_index == 21:
+                return PlaylistBatch(tracks=[_track("다음배치")], entry_count=1)
+            return PlaylistBatch(tracks=[], entry_count=0)
+
+    vc = _FakeVoiceClient(_VoiceChannel(humans=1))
+    resolver = _UnplayableFirstResolver()
+
+    async def set_presence(track):
+        pass
+
+    player = GuildPlayer(
+        guild=_Guild(), text_channel=_Channel(), voice_client=vc,
+        settings=_settings(), resolver=resolver, source_factory=_SourceFactory(),
+        embeds=EmbedFactory(), set_presence=set_presence, on_destroy=lambda gid: None,
+    )
+    try:
+        player.set_playlist("http://list", 11, "@r")  # 대기열이 빈 상태에서 배치 로드
+        await _wait_until(lambda: vc.is_playing())
+        assert resolver.starts[:2] == [11, 21]
+        assert player.current.title == "다음배치"
+    finally:
+        await player.destroy(notify=False)
