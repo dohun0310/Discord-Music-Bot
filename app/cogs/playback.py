@@ -148,9 +148,13 @@ class PlaybackCog(MusicCog):
     @staticmethod
     def _download_error_message(exc: Exception) -> str:
         text = str(exc)
-        if "is not available" in text or "Private video" in text:
+        if any(
+            marker in text
+            for marker in ("is not available", "is unavailable", "has been removed", "Private video")
+        ):
             return "해당 영상을 찾을 수 없거나 비공개 영상입니다."
-        if "Unsupported URL" in text:
+        # generic 추출기를 끄면 yt-dlp는 "Unsupported URL" 대신 이 문구를 낸다.
+        if "Unsupported URL" in text or "No suitable extractor" in text:
             return "지원하지 않는 URL 형식입니다."
         return f"영상을 가져오는 중 오류 발생: {exc}"
 
