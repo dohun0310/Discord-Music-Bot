@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import discord
@@ -18,6 +19,42 @@ from ..ui.theme import Emoji
 from .base import MusicCog
 
 logger = logging.getLogger(__name__)
+
+VOICE_RECOVERY_TIMEOUT = 15.0
+VOICE_RECOVERY_POLL = 0.5
+
+
+async def connect_voice(
+    guild: discord.Guild, channel: discord.abc.Connectable,
+    *, recovery_timeout: float = VOICE_RECOVERY_TIMEOUT,
+) -> discord.VoiceClient:
+    """음성 채널에 연결한다. 플레이어 없이 남은 VoiceClient가 있으면 재사용한다.
+
+    discord.py는 음성 웹소켓이 끊기면 채널을 잠시 나갔다가 재연결하므로, 그 사이
+    플레이어만 정리되고 VoiceClient는 캐시에 남는다. 이때 channel.connect()는
+    'Already connected to a voice channel.'로 실패한다. 재연결 중인 VoiceClient를
+    강제로 끊으면 discord.py의 재연결 태스크가 나중에 새 연결까지 정리하므로,
+    재연결이 끝나기를 기다렸다가 재사용한다.
+    """
+    voice_client = guild.voice_client
+    if voice_client is None:
+        return await channel.connect()
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + recovery_timeout
+    while not voice_client.is_connected():
+        if guild.voice_client is None:
+            # discord.py가 재연결을 포기하고 연결을 정리했다.
+            return await channel.connect()
+        if loop.time() >= deadline:
+            raise RuntimeError("음성 연결을 복구하는 중입니다. 잠시 후 다시 시도해주세요.")
+        await asyncio.sleep(VOICE_RECOVERY_POLL)
+
+    if voice_client.channel != channel:
+        await voice_client.move_to(channel)
+        if voice_client.channel != channel:
+            raise RuntimeError("음성 채널을 이동하지 못했습니다.")
+    return voice_client
 
 
 class PlaybackCog(MusicCog):
@@ -52,7 +89,7 @@ class PlaybackCog(MusicCog):
             try:
                 if player:
                     await player.destroy(notify=False)
-                voice_client = await channel.connect()
+                voice_client = await connect_voice(interaction.guild, channel)
             except Exception as exc:  # noqa: BLE001
                 logger.error("[%s] 음성 연결 실패 - %s", interaction.guild.name, exc, exc_info=True)
                 await self.respond(interaction, self.embeds.error(f"음성 채널 연결 실패: {exc}"))
