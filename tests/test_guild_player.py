@@ -281,6 +281,47 @@ async def test_destroy_is_idempotent_and_cleans_up():
     assert presence[-1] is None  # presence 해제
 
 
+async def test_playlists_added_back_to_back_play_every_track_in_order():
+    def _playlist_track(name, index):
+        # 곡 길이를 비워 즉시 넘겨도 재생 실패로 세지 않게 한다
+        return _track("%s%d" % (name, index), duration=None)
+
+    class _PlaylistResolver(_Resolver):
+        size, batch = 25, 10
+
+        async def load_playlist_batch(self, url, start_index, requester):
+            end = min(start_index + self.batch, self.size + 1)
+            tracks = [_playlist_track(url, i) for i in range(start_index, end)]
+            return PlaylistBatch(tracks=tracks, entry_count=len(tracks))
+
+    vc = _FakeVoiceClient(_VoiceChannel(humans=1))
+
+    async def set_presence(track):
+        pass
+
+    player = GuildPlayer(
+        guild=_Guild(), text_channel=_Channel(), voice_client=vc,
+        settings=_settings(), resolver=_PlaylistResolver(), source_factory=_SourceFactory(),
+        embeds=EmbedFactory(), set_presence=set_presence, on_destroy=lambda gid: None,
+    )
+    played = []
+    try:
+        for name in ("A", "B"):  # /재생 으로 플레이리스트 두 개를 연달아 추가
+            player.set_playlist(name, 11, "@r")
+            player.add_tracks([_playlist_track(name, i) for i in range(1, 11)])
+        for _ in range(50):
+            await _wait_until(lambda: vc.is_playing())
+            played.append(vc.play_calls[-1].url.removeprefix("http://s/"))
+            vc.finish_track()
+        expected = (
+            ["A%d" % i for i in range(1, 11)] + ["B%d" % i for i in range(1, 11)]
+            + ["A%d" % i for i in range(11, 26)] + ["B%d" % i for i in range(11, 26)]
+        )
+        assert played == expected
+    finally:
+        await player.destroy(notify=False)
+
+
 async def test_playlist_autoload_feeds_queue():
     class _BatchResolver(_Resolver):
         def __init__(self):

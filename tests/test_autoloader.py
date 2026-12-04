@@ -203,3 +203,49 @@ async def test_unavailable_only_batch_keeps_loading():
     await run_all()
     assert resolver.calls[1][1] == 11
     assert [t.title for t in added] == ["k"]
+
+
+async def test_finished_playlist_continues_with_next_playlist():
+    resolver = _FakeResolver([[_track("a1")], [], [_track("b1")], []])
+    loader = PlaylistAutoLoader(resolver=resolver, threshold=3)
+    loader.add("http://a", 2, "@a")
+    loader.add("http://b", 5, "@b")
+    added, add_tracks, spawn, run_all = _harness(loader)
+
+    loader.maybe_load(0, add_tracks, spawn)
+    await run_all()
+    loader.maybe_load(0, add_tracks, spawn)  # a가 끝나면 같은 로드에서 b를 이어서 불러옴
+    await run_all()
+    assert [t.title for t in added] == ["a1", "b1"]
+    assert resolver.calls == [("http://a", 2, "@a"), ("http://a", 3, "@a"), ("http://b", 5, "@b")]
+
+    loader.maybe_load(0, add_tracks, spawn)
+    await run_all()
+    assert loader.active is False  # 모든 플레이리스트가 끝남
+
+
+async def test_failed_playlist_continues_with_next_playlist():
+    resolver = _FakeResolver([RuntimeError("만료"), [_track("b1")]])
+    loader = PlaylistAutoLoader(resolver=resolver, threshold=3)
+    loader.add("http://a", 2, "@r")
+    loader.add("http://b", 2, "@r")
+    added, add_tracks, spawn, run_all = _harness(loader)
+
+    loader.maybe_load(0, add_tracks, spawn)
+    await run_all()
+    assert [t.title for t in added] == ["b1"]
+    assert [call[0] for call in resolver.calls] == ["http://a", "http://b"]
+
+
+async def test_clear_removes_all_pending_playlists():
+    resolver = _FakeResolver([])
+    loader = PlaylistAutoLoader(resolver=resolver, threshold=3)
+    loader.add("http://a", 2, "@r")
+    loader.add("http://b", 2, "@r")
+    _, add_tracks, spawn, run_all = _harness(loader)
+
+    loader.clear()
+    loader.maybe_load(0, add_tracks, spawn)
+    await run_all()
+    assert loader.active is False
+    assert resolver.calls == []
