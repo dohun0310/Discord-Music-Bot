@@ -160,6 +160,33 @@ class TrackResolver(Protocol):
     async def refresh(self, track: Track) -> Optional[Track]: ...
 
 
+class _YtDlpLogger:
+    """yt-dlp logger 인터페이스 구현. 메시지를 logging으로 넘기고 마지막 오류를 기록한다.
+
+    ignoreerrors=True이면 yt-dlp는 DownloadError 대신 None을 반환하므로, 원인은
+    여기에 기록된 오류 메시지로만 알 수 있다. quiet/no_warnings 설정과 맞추기 위해
+    오류가 아닌 메시지는 DEBUG로 남긴다.
+    """
+
+    def __init__(self) -> None:
+        self.last_error: Optional[str] = None
+
+    def debug(self, msg: str) -> None:
+        logger.debug("yt-dlp: %s", msg)
+
+    def info(self, msg: str) -> None:
+        logger.debug("yt-dlp: %s", msg)
+
+    def warning(self, msg: str) -> None:
+        logger.debug("yt-dlp 경고: %s", msg)
+
+    def error(self, msg: str) -> None:
+        # 사용자 안내에 그대로 쓰이므로 yt-dlp가 붙이는 "ERROR: " 접두사는 뗀다.
+        self.last_error = msg.removeprefix("ERROR: ")
+        # 재생 불가 항목 건너뛰기처럼 앱이 처리하는 실패도 포함되므로 WARNING으로 남긴다.
+        logger.warning("yt-dlp 오류: %s", msg)
+
+
 class YtDlpTrackResolver:
     """yt-dlp 기반 TrackResolver 구현."""
 
@@ -173,20 +200,33 @@ class YtDlpTrackResolver:
         self._ytdl_factory = ytdl_factory
 
     async def _extract(self, query: str, playlist_items: str) -> Optional[dict[str, Any]]:
+        data, _ = await self._extract_with_log(query, playlist_items)
+        return data
+
+    async def _extract_with_log(
+        self, query: str, playlist_items: str
+    ) -> tuple[Optional[dict[str, Any]], _YtDlpLogger]:
+        """extract_info 결과와, 그 호출 중 yt-dlp가 보고한 오류를 담은 로거를 반환한다."""
+        ytdl_logger = _YtDlpLogger()
         opts = dict(self._options)
         opts["playlist_items"] = playlist_items
+        opts["logger"] = ytdl_logger
         ytdl = self._ytdl_factory(opts)
         # 실행 중인 이벤트 루프를 호출 시점에 얻는다. (생성 시점의 bot.loop은
         # discord.py 2.x에서 아직 _LoopSentinel이라 저장해두면 런타임에 깨진다.)
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(
+        data = await loop.run_in_executor(
             self._executor, lambda: ytdl.extract_info(query, download=False)
         )
+        return data, ytdl_logger
 
     async def resolve(self, query: str, requester: str) -> Optional[ResolveResult]:
         target, is_search = build_query(query)
-        data = await self._extract(target, f"1-{self._batch_size}")
+        data, ytdl_logger = await self._extract_with_log(target, f"1-{self._batch_size}")
         if data is None:
+            # ignoreerrors 때문에 삼켜진 오류를 되살려 호출자가 원인을 안내할 수 있게 한다.
+            if ytdl_logger.last_error is not None:
+                raise yt_dlp.utils.DownloadError(ytdl_logger.last_error)
             return None
         return build_resolution(
             data, query=query, requester=requester, is_search=is_search,
