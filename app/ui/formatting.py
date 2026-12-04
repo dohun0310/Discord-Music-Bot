@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from typing import Optional
+
+from discord.utils import escape_markdown
+
+# escape_markdown()은 마스킹 링크의 대괄호를 이스케이프하지 않으므로 따로 처리한다.
+# 백슬래시로 시작하는 두 글자는 이미 이스케이프된 것이므로 그대로 둔다.
+_UNESCAPED_BRACKET = re.compile(r"(\\.)|([\[\]])", re.DOTALL)
 
 
 def format_time(seconds: Optional[float]) -> str:
@@ -31,3 +38,14 @@ def truncate_string(text: str, max_length: int = 50, suffix: str = "...") -> str
     if len(text) <= max_length:
         return text
     return text[: max_length - len(suffix)] + suffix
+
+
+def escape_text(text: str) -> str:
+    """사용자 입력 문자열이 마크다운(마스킹 링크 포함)으로 해석되지 않도록 이스케이프한다."""
+    escaped = escape_markdown(text)
+    return _UNESCAPED_BRACKET.sub(lambda m: m.group(1) or "\\" + m.group(2), escaped)
+
+
+def display_title(title: str, max_length: int) -> str:
+    """제목을 자른 뒤 이스케이프한다. 자르기가 이스케이프 백슬래시를 끊지 않도록 순서를 지킨다."""
+    return escape_text(truncate_string(title, max_length))
