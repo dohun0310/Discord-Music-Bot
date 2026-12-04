@@ -201,10 +201,17 @@ class GuildPlayer:
         return pos
 
     # ---------- 내부 헬퍼 ----------
-    def _spawn(self, coro: Coroutine[Any, Any, Any]) -> None:
+    def _spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task:
         task = self._loop.create_task(coro)
         self._background.add(task)
         task.add_done_callback(self._background.discard)
+        return task
+
+    def _spawn_load(self, load: Coroutine[Any, Any, None]) -> None:
+        """배치 로드를 spawn하고, 끝나면 추가된 곡이 없어도 루프를 깨운다."""
+        task = self._spawn(load)
+        # 재생 가능한 곡이 없는 배치여도 루프가 다음 배치 로드를 판단하도록
+        task.add_done_callback(lambda _: self._new_track.set())
 
     def _channel_empty(self) -> bool:
         if not self._voice_client:
@@ -253,7 +260,7 @@ class GuildPlayer:
         logger.info("[%s] 재생 루프 시작", self.guild.name)
         while not self._destroyed:
             self._next.clear()
-            self._autoloader.maybe_load(self._queue.size(), self.add_tracks, self._spawn)
+            self._autoloader.maybe_load(self._queue.size(), self.add_tracks, self._spawn_load)
 
             if not self.is_connected():
                 await self.destroy(notify=False)
