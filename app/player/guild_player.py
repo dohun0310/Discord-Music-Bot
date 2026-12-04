@@ -123,7 +123,7 @@ class GuildPlayer:
         return len(tracks)
 
     def set_playlist(self, url: str, next_index: int, requester: str) -> None:
-        self._autoloader.set(url, next_index, requester)
+        self._autoloader.add(url, next_index, requester)
         self._new_track.set()  # 루프를 깨워 첫 배치 로드를 시작
 
     async def pause(self) -> bool:

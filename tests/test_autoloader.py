@@ -50,7 +50,7 @@ def _harness(loader):
 async def test_loads_batch_below_threshold_and_advances_index():
     resolver = _FakeResolver([[_track("a"), _track("b")], [_track("c")]])
     loader = PlaylistAutoLoader(resolver=resolver, threshold=3)
-    loader.set("http://list", 4, "@r")
+    loader.add("http://list", 4, "@r")
     added, add_tracks, spawn, run_all = _harness(loader)
 
     loader.maybe_load(2, add_tracks, spawn)
@@ -66,7 +66,7 @@ async def test_loads_batch_below_threshold_and_advances_index():
 async def test_no_load_when_queue_at_threshold():
     resolver = _FakeResolver([])
     loader = PlaylistAutoLoader(resolver=resolver, threshold=3)
-    loader.set("http://list", 1, "@r")
+    loader.add("http://list", 1, "@r")
     _, add_tracks, spawn, run_all = _harness(loader)
     loader.maybe_load(3, add_tracks, spawn)
     await run_all()
@@ -85,7 +85,7 @@ async def test_no_load_when_inactive():
 async def test_no_double_load_before_first_finishes():
     resolver = _FakeResolver([[_track("a")]])
     loader = PlaylistAutoLoader(resolver=resolver, threshold=3)
-    loader.set("http://list", 1, "@r")
+    loader.add("http://list", 1, "@r")
     _, add_tracks, spawn, run_all = _harness(loader)
     loader.maybe_load(0, add_tracks, spawn)
     loader.maybe_load(0, add_tracks, spawn)  # 아직 첫 로드 미완료 → 무시
@@ -96,7 +96,7 @@ async def test_no_double_load_before_first_finishes():
 async def test_empty_batch_deactivates():
     resolver = _FakeResolver([[]])
     loader = PlaylistAutoLoader(resolver=resolver, threshold=3)
-    loader.set("http://list", 1, "@r")
+    loader.add("http://list", 1, "@r")
     _, add_tracks, spawn, run_all = _harness(loader)
     loader.maybe_load(0, add_tracks, spawn)
     await run_all()
@@ -106,7 +106,7 @@ async def test_empty_batch_deactivates():
 async def test_error_deactivates():
     resolver = _FakeResolver([RuntimeError("만료")])
     loader = PlaylistAutoLoader(resolver=resolver, threshold=3)
-    loader.set("http://list", 1, "@r")
+    loader.add("http://list", 1, "@r")
     _, add_tracks, spawn, run_all = _harness(loader)
     loader.maybe_load(0, add_tracks, spawn)
     await run_all()
@@ -130,7 +130,7 @@ class _GatedResolver:
 async def test_clear_during_inflight_load_discards_results():
     resolver = _GatedResolver([_track("a")])
     loader = PlaylistAutoLoader(resolver=resolver, threshold=3)
-    loader.set("http://list", 1, "@r")
+    loader.add("http://list", 1, "@r")
     added = []
 
     def add_tracks(tracks):
@@ -147,10 +147,10 @@ async def test_clear_during_inflight_load_discards_results():
     assert loader.active is False
 
 
-async def test_set_during_inflight_load_discards_old_batch():
-    resolver = _GatedResolver([_track("옛곡")])
+async def test_add_during_inflight_load_keeps_current_batch():
+    resolver = _GatedResolver([_track("먼저곡")])
     loader = PlaylistAutoLoader(resolver=resolver, threshold=3)
-    loader.set("http://old", 1, "@r")
+    loader.add("http://first", 1, "@r")
     added = []
 
     def add_tracks(tracks):
@@ -160,11 +160,14 @@ async def test_set_during_inflight_load_discards_old_batch():
     tasks = []
     loader.maybe_load(0, add_tracks, lambda c: tasks.append(asyncio.ensure_future(c)))
     await asyncio.sleep(0)
-    loader.set("http://new", 5, "@r")  # 새 플레이리스트로 교체
+    loader.add("http://second", 5, "@r")  # 다른 플레이리스트를 이어서 추가
     resolver.gate.set()
     await asyncio.gather(*tasks)
-    assert added == []           # 옛 배치가 새 플레이리스트에 섞이지 않음
-    assert loader.active is True  # 새 플레이리스트는 유지
+    assert [t.title for t in added] == ["먼저곡"]  # 먼저 추가한 플레이리스트의 배치를 버리지 않음
+
+    loader.maybe_load(0, add_tracks, lambda c: tasks.append(asyncio.ensure_future(c)))
+    await asyncio.gather(*tasks)
+    assert resolver.calls[1] == ("http://first", 2, "@r")  # 먼저 추가한 플레이리스트를 이어서 로드
 
 
 async def test_next_index_advances_by_entry_count():
@@ -173,7 +176,7 @@ async def test_next_index_advances_by_entry_count():
         [_track("d")],
     ])
     loader = PlaylistAutoLoader(resolver=resolver, threshold=3)
-    loader.set("http://list", 1, "@r")
+    loader.add("http://list", 1, "@r")
     added, add_tracks, spawn, run_all = _harness(loader)
 
     loader.maybe_load(0, add_tracks, spawn)
@@ -190,7 +193,7 @@ async def test_unavailable_only_batch_keeps_loading():
         [_track("k")],
     ])
     loader = PlaylistAutoLoader(resolver=resolver, threshold=3)
-    loader.set("http://list", 1, "@r")
+    loader.add("http://list", 1, "@r")
     added, add_tracks, spawn, run_all = _harness(loader)
 
     loader.maybe_load(0, add_tracks, spawn)
