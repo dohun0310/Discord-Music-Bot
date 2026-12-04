@@ -247,6 +247,29 @@ async def test_consecutive_failures_stop_playback():
     assert not vc.is_connected()
 
 
+async def test_repeat_one_no_audio_ends_stop_playback():
+    class _NoAudioFactory(_SourceFactory):
+        def create(self, track, volume):
+            src = super().create(track, volume)
+            src.received_audio = False  # 스트림 요청 거부로 오디오 데이터 없음
+            return src
+
+    player, vc, channel, destroyed, _, _ = _make_player(
+        settings=_settings(max_consecutive_failures=3), source_factory=_NoAudioFactory(),
+    )
+    player.toggle_repeat()  # ALL
+    player.toggle_repeat()  # ONE
+    # 길이를 모르는 곡은 시간 기준 판정에서 빠지므로 오디오 유무만으로 실패가 집계된다
+    for i in range(3):
+        player.add_track(_track("죽은곡%d" % i, duration=None))
+    for _ in range(3):
+        await _wait_until(lambda: vc.is_playing())
+        vc.finish_track()  # 오류 없는 종료
+    await _wait_until(lambda: destroyed == [1])
+    assert [s.url for s in vc.play_calls] == ["http://s/죽은곡%d" % i for i in range(3)]
+    assert not vc.is_connected()
+
+
 async def test_expired_stream_url_refreshed_before_play():
     player, vc, _, _, _, resolver = _make_player(
         settings=_settings(stream_url_ttl=1),
