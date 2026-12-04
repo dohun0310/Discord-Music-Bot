@@ -179,7 +179,8 @@ class _YtDlpLogger:
         logger.debug("yt-dlp 경고: %s", msg)
 
     def error(self, msg: str) -> None:
-        self.last_error = msg
+        # 사용자 안내에 그대로 쓰이므로 yt-dlp가 붙이는 "ERROR: " 접두사는 뗀다.
+        self.last_error = msg.removeprefix("ERROR: ")
         # 재생 불가 항목 건너뛰기처럼 앱이 처리하는 실패도 포함되므로 WARNING으로 남긴다.
         logger.warning("yt-dlp 오류: %s", msg)
 

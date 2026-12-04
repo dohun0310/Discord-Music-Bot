@@ -53,7 +53,7 @@ async def test_resolve_raises_last_reported_error_when_result_is_none(executor):
     factory = _fake_ytdl(None, errors=["ERROR: 첫 오류", "ERROR: [youtube] x: Private video"])
     with pytest.raises(yt_dlp.utils.DownloadError) as exc_info:
         await _resolver(executor, factory).resolve("https://youtu.be/x", "@user")
-    assert str(exc_info.value) == "ERROR: [youtube] x: Private video"
+    assert str(exc_info.value) == "[youtube] x: Private video"
 
 
 async def test_resolve_returns_none_without_reported_error(executor):
