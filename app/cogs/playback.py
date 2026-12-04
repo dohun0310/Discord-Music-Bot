@@ -64,6 +64,7 @@ class PlaybackCog(MusicCog):
     ) -> None:
         super().__init__(bot, registry, embeds, settings)
         self.resolver = resolver
+        self._connect_locks: dict[int, asyncio.Lock] = {}
 
     @app_commands.command(name="재생", description="YouTube에서 노래/플레이리스트를 재생합니다.")
     @app_commands.describe(query="재생할 노래/플레이리스트의 제목 또는 URL")
@@ -84,20 +85,28 @@ class PlaybackCog(MusicCog):
 
         await interaction.response.defer(thinking=True)
 
-        # 3) 플레이어 확보 (연결)
-        if player is None or not player.is_connected():
-            try:
-                if player:
-                    await player.destroy(notify=False)
-                voice_client = await connect_voice(interaction.guild, channel)
-            except Exception as exc:  # noqa: BLE001
-                logger.error("[%s] 음성 연결 실패 - %s", interaction.guild.name, exc, exc_info=True)
-                await self.respond(interaction, self.embeds.error(f"음성 채널 연결 실패: {exc}"))
+        # 3) 플레이어 확보 (연결). 동시에 들어온 /재생이 서로의 연결을 덮어쓰지 않도록
+        #    길드별로 직렬화하고, 대기 후 다른 요청이 만든 플레이어를 다시 확인한다.
+        async with self._connect_locks.setdefault(interaction.guild.id, asyncio.Lock()):
+            player = self.registry.get(interaction.guild.id)
+            if player and player.is_connected() and channel != player.voice_channel:
+                await self.respond(interaction, self.embeds.warning(
+                    "봇이 다른 음성 채널에서 재생 중입니다. 같은 채널에서 사용해주세요."
+                ))
                 return
-            player = self.registry.create(
-                guild=interaction.guild, text_channel=interaction.channel,
-                voice_client=voice_client,
-            )
+            if player is None or not player.is_connected():
+                try:
+                    if player:
+                        await player.destroy(notify=False)
+                    voice_client = await connect_voice(interaction.guild, channel)
+                except Exception as exc:  # noqa: BLE001
+                    logger.error("[%s] 음성 연결 실패 - %s", interaction.guild.name, exc, exc_info=True)
+                    await self.respond(interaction, self.embeds.error(f"음성 채널 연결 실패: {exc}"))
+                    return
+                player = self.registry.create(
+                    guild=interaction.guild, text_channel=interaction.channel,
+                    voice_client=voice_client,
+                )
         player.set_text_channel(interaction.channel)
 
         # 4) 해석
