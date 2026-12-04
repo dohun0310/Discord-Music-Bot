@@ -81,3 +81,18 @@ def test_unknown_elapsed_or_duration_is_not_failure():
 
     assert is_playback_failure(False, None, 100.0) is False
     assert is_playback_failure(False, 0.5, None) is False
+
+
+def test_end_without_audio_is_failure():
+    from app.domain.playback import is_playback_failure
+
+    # 403 재시도 후 ~4초 만에 정상 종료해도 오디오가 없으면 실패
+    assert is_playback_failure(False, 4.0, 240.0, received_audio=False) is True
+    assert is_playback_failure(False, 4.0, None, received_audio=False) is True
+
+
+def test_end_with_audio_keeps_time_rule():
+    from app.domain.playback import is_playback_failure
+
+    assert is_playback_failure(False, 4.0, 240.0, received_audio=True) is False
+    assert is_playback_failure(False, 0.5, 100.0, received_audio=True) is True

@@ -45,13 +45,16 @@ SHORT_TRACK_CUTOFF = 10.0  # 이보다 짧은 곡은 빠른 종료가 정상일 
 
 def is_playback_failure(
     had_error: bool, elapsed: Optional[float], duration: Optional[float],
+    *, received_audio: bool = True,
 ) -> bool:
     """재생 종료가 실패인지 판정한다 (연속 실패 중단 정책의 입력).
 
-    (a) 에러를 수반한 종료, 또는 (b) 곡 길이가 SHORT_TRACK_CUTOFF 이상인데
-    MIN_PLAY_SECONDS 미만 만에 끝난 경우(즉시 죽은 ffmpeg 추정)를 실패로 본다.
+    (a) 에러를 수반한 종료, (b) 오디오 데이터를 한 번도 받지 못한 종료
+    (스트림 요청 거부 후 ffmpeg가 재시도만 하다 정상 종료한 경우 등), 또는
+    (c) 곡 길이가 SHORT_TRACK_CUTOFF 이상인데 MIN_PLAY_SECONDS 미만 만에
+    끝난 경우(즉시 죽은 ffmpeg 추정)를 실패로 본다.
     """
-    if had_error:
+    if had_error or not received_audio:
         return True
     return (
         elapsed is not None

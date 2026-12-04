@@ -18,7 +18,7 @@ from ..config import Settings
 from ..domain.models import RepeatMode, Track
 from ..domain.playback import decide_next_track, is_playback_failure
 from ..domain.queue import TrackQueue
-from ..services.audio import AudioSourceFactory
+from ..services.audio import AudioSourceFactory, TrackedVolumeTransformer
 from ..services.resolver import TrackResolver
 from ..ui.embeds import EmbedFactory
 from .autoloader import PlaylistAutoLoader
@@ -58,6 +58,7 @@ class GuildPlayer:
         self._queue = TrackQueue()
         self._history: list[Track] = []
         self._current: Optional[Track] = None
+        self._source: Optional[TrackedVolumeTransformer] = None
         self._volume = settings.default_volume
         self._repeat = RepeatMode.OFF
         self._paused = False
@@ -317,6 +318,7 @@ class GuildPlayer:
             if voice is None or not voice.is_connected():
                 raise RuntimeError("음성 연결이 끊어졌습니다.")
             source = self._source_factory.create(track, self._volume)
+            self._source = source
             voice.play(
                 source,
                 after=lambda e: self._loop.call_soon_threadsafe(self._on_finished, e),
@@ -347,10 +349,14 @@ class GuildPlayer:
         self._timer.stop()
         duration = self._current.duration if self._current else None
         skipped, self._skip_requested = self._skip_requested, False
+        source, self._source = self._source, None
+        received_audio = source is not None and source.received_audio
         if error:
             logger.error("[%s] 재생 중 오류 - %s", self.guild.name, error)
             self._spawn(self._notifier.send(self._embeds.error(f"재생 중 오류: {error}")))
-        if skipped or not is_playback_failure(error is not None, elapsed, duration):
+        if skipped or not is_playback_failure(
+            error is not None, elapsed, duration, received_audio=received_audio,
+        ):
             self._consecutive_failures = 0
         else:
             self._consecutive_failures += 1
