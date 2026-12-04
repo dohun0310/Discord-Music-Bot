@@ -14,7 +14,7 @@ from ..config import Settings
 from ..player.registry import PlayerRegistry
 from ..services.resolver import PlaylistResolution, TrackResolver
 from ..ui.embeds import EmbedFactory
-from ..ui.formatting import truncate_string
+from ..ui.formatting import display_title, escape_text
 from ..ui.theme import Emoji
 from .base import MusicCog
 
@@ -131,7 +131,7 @@ class PlaybackCog(MusicCog):
             if count == 0:
                 await self.respond(
                     interaction,
-                    self.embeds.warning(f"플레이리스트 '{result.title}'에서 유효한 곡을 찾지 못했습니다."),
+                    self.embeds.warning(f"플레이리스트 '{escape_text(result.title)}'에서 유효한 곡을 찾지 못했습니다."),
                 )
                 return
             await self.respond(
@@ -170,7 +170,7 @@ class PlaybackCog(MusicCog):
             return
         await self.respond(
             interaction,
-            self.embeds.success(f"**{truncate_string(skipped.title, 40)}** 건너뛰었습니다."),
+            self.embeds.success(f"**{display_title(skipped.title, 40)}** 건너뛰었습니다."),
         )
 
     @app_commands.command(name="정지", description="음악 재생을 중지하고 봇을 퇴장시킵니다.")

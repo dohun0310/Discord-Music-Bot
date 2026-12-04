@@ -47,3 +47,34 @@ def test_queue_embed_lists_upcoming():
     )
     body = str(e.to_dict())
     assert "다음1" in body and "다음2" in body
+
+
+_MALICIOUS = "Song](https://evil.example/login) [x"
+_ESCAPED = r"Song\](https://evil.example/login) \[x"
+
+
+def test_now_playing_escapes_markdown_in_title():
+    e = EmbedFactory().now_playing(
+        _track(_MALICIOUS), volume=0.5, repeat_mode=RepeatMode.OFF, queue_size=0
+    )
+    assert e.description.startswith(f"**[{_ESCAPED}](http://w)**")
+
+
+def test_track_added_escapes_markdown_in_title():
+    e = EmbedFactory().track_added(_track(_MALICIOUS), queue_position=1)
+    assert e.description == f"**[{_ESCAPED}](http://w)**"
+
+
+def test_playlist_added_escapes_markdown_in_title():
+    e = EmbedFactory().playlist_added("[목록](https://evil.example)", count=2, requester="@r")
+    assert e.description.startswith(r"**\[목록\](https://evil.example)**")
+
+
+def test_queue_escapes_markdown_in_current_and_listed_titles():
+    e = EmbedFactory().queue(
+        current=_track(_MALICIOUS), position=None, paused=False,
+        snapshot=[_track("*굵게* [a](https://evil.example)")],
+        volume=0.5, repeat_mode=RepeatMode.OFF, max_display=10,
+    )
+    assert e.fields[0].value.startswith(f"**[{_ESCAPED}](http://w)**")
+    assert r"**\*굵게\* \[a\](https://evil.example)**" in e.fields[1].value

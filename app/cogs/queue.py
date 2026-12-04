@@ -7,7 +7,7 @@ import logging
 import discord
 from discord import app_commands
 
-from ..ui.formatting import truncate_string
+from ..ui.formatting import display_title
 from ..ui.theme import Emoji
 from .base import MusicCog
 
@@ -46,7 +46,7 @@ class QueueCog(MusicCog):
             return
         await self.respond(
             interaction,
-            self.embeds.success(f"**{truncate_string(removed.title, 40)}** 제거되었습니다."),
+            self.embeds.success(f"**{display_title(removed.title, 40)}** 제거되었습니다."),
         )
 
     @app_commands.command(name="비우기", description="대기열을 비웁니다.")
