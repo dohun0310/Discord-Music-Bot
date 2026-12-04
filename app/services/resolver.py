@@ -30,6 +30,8 @@ DEFAULT_YTDL_OPTIONS: dict[str, Any] = {
     "default_search": "auto",
     "source_address": "0.0.0.0",
     "extractor_args": {"youtube": {"player_client": ["visionos"]}},
+    # generic 추출기는 임의 URL에 요청을 보내므로 내부망 주소 접근(SSRF)을 막기 위해 끈다.
+    "allowed_extractors": ["default", "-generic"],
 }
 
 _REQUIRED_KEYS = ("url", "title", "webpage_url")
