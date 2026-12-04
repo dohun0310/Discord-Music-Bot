@@ -99,6 +99,7 @@ class _Guild:
 class _Source:
     def __init__(self, url):
         self.url = url
+        self.received_audio = True
 
 
 class _SourceFactory:
