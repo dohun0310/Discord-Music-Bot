@@ -20,8 +20,25 @@ DEFAULT_FFMPEG_OPTIONS: dict[str, Any] = {
 }
 
 
+class TrackedVolumeTransformer(discord.PCMVolumeTransformer):
+    """볼륨 조절에 더해 오디오 데이터를 한 번이라도 읽었는지 기록한다.
+
+    재생 종료가 실패인지 판정할 때 received_audio를 사용한다.
+    """
+
+    def __init__(self, original: discord.AudioSource, volume: float = 1.0) -> None:
+        super().__init__(original, volume=volume)
+        self.received_audio = False
+
+    def read(self) -> bytes:
+        data = super().read()
+        if data:
+            self.received_audio = True
+        return data
+
+
 class AudioSourceFactory(Protocol):
-    def create(self, track: Track, volume: float) -> discord.AudioSource: ...
+    def create(self, track: Track, volume: float) -> TrackedVolumeTransformer: ...
 
 
 class FFmpegSourceFactory:
@@ -33,12 +50,12 @@ class FFmpegSourceFactory:
     def __init__(
         self, ffmpeg_options: dict[str, Any], *,
         source_cls=discord.FFmpegPCMAudio,
-        transformer_cls=discord.PCMVolumeTransformer,
+        transformer_cls=TrackedVolumeTransformer,
     ) -> None:
         self._ffmpeg_options = ffmpeg_options
         self._source_cls = source_cls
         self._transformer_cls = transformer_cls
 
-    def create(self, track: Track, volume: float) -> discord.AudioSource:
+    def create(self, track: Track, volume: float) -> TrackedVolumeTransformer:
         base = self._source_cls(track.stream_url, **self._ffmpeg_options)
         return self._transformer_cls(base, volume=volume)

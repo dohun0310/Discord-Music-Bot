@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import discord
@@ -13,11 +14,47 @@ from ..config import Settings
 from ..player.registry import PlayerRegistry
 from ..services.resolver import PlaylistResolution, TrackResolver
 from ..ui.embeds import EmbedFactory
-from ..ui.formatting import truncate_string
+from ..ui.formatting import display_title, escape_text
 from ..ui.theme import Emoji
 from .base import MusicCog
 
 logger = logging.getLogger(__name__)
+
+VOICE_RECOVERY_TIMEOUT = 15.0
+VOICE_RECOVERY_POLL = 0.5
+
+
+async def connect_voice(
+    guild: discord.Guild, channel: discord.abc.Connectable,
+    *, recovery_timeout: float = VOICE_RECOVERY_TIMEOUT,
+) -> discord.VoiceClient:
+    """음성 채널에 연결한다. 플레이어 없이 남은 VoiceClient가 있으면 재사용한다.
+
+    discord.py는 음성 웹소켓이 끊기면 채널을 잠시 나갔다가 재연결하므로, 그 사이
+    플레이어만 정리되고 VoiceClient는 캐시에 남는다. 이때 channel.connect()는
+    'Already connected to a voice channel.'로 실패한다. 재연결 중인 VoiceClient를
+    강제로 끊으면 discord.py의 재연결 태스크가 나중에 새 연결까지 정리하므로,
+    재연결이 끝나기를 기다렸다가 재사용한다.
+    """
+    voice_client = guild.voice_client
+    if voice_client is None:
+        return await channel.connect()
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + recovery_timeout
+    while not voice_client.is_connected():
+        if guild.voice_client is None:
+            # discord.py가 재연결을 포기하고 연결을 정리했다.
+            return await channel.connect()
+        if loop.time() >= deadline:
+            raise RuntimeError("음성 연결을 복구하는 중입니다. 잠시 후 다시 시도해주세요.")
+        await asyncio.sleep(VOICE_RECOVERY_POLL)
+
+    if voice_client.channel != channel:
+        await voice_client.move_to(channel)
+        if voice_client.channel != channel:
+            raise RuntimeError("음성 채널을 이동하지 못했습니다.")
+    return voice_client
 
 
 class PlaybackCog(MusicCog):
@@ -27,6 +64,7 @@ class PlaybackCog(MusicCog):
     ) -> None:
         super().__init__(bot, registry, embeds, settings)
         self.resolver = resolver
+        self._connect_locks: dict[int, asyncio.Lock] = {}
 
     @app_commands.command(name="재생", description="YouTube에서 노래/플레이리스트를 재생합니다.")
     @app_commands.describe(query="재생할 노래/플레이리스트의 제목 또는 URL")
@@ -47,20 +85,28 @@ class PlaybackCog(MusicCog):
 
         await interaction.response.defer(thinking=True)
 
-        # 3) 플레이어 확보 (연결)
-        if player is None or not player.is_connected():
-            try:
-                if player:
-                    await player.destroy(notify=False)
-                voice_client = await channel.connect()
-            except Exception as exc:  # noqa: BLE001
-                logger.error("[%s] 음성 연결 실패 - %s", interaction.guild.name, exc, exc_info=True)
-                await self.respond(interaction, self.embeds.error(f"음성 채널 연결 실패: {exc}"))
+        # 3) 플레이어 확보 (연결). 동시에 들어온 /재생이 서로의 연결을 덮어쓰지 않도록
+        #    길드별로 직렬화하고, 대기 후 다른 요청이 만든 플레이어를 다시 확인한다.
+        async with self._connect_locks.setdefault(interaction.guild.id, asyncio.Lock()):
+            player = self.registry.get(interaction.guild.id)
+            if player and player.is_connected() and channel != player.voice_channel:
+                await self.respond(interaction, self.embeds.warning(
+                    "봇이 다른 음성 채널에서 재생 중입니다. 같은 채널에서 사용해주세요."
+                ))
                 return
-            player = self.registry.create(
-                guild=interaction.guild, text_channel=interaction.channel,
-                voice_client=voice_client,
-            )
+            if player is None or not player.is_connected():
+                try:
+                    if player:
+                        await player.destroy(notify=False)
+                    voice_client = await connect_voice(interaction.guild, channel)
+                except Exception as exc:  # noqa: BLE001
+                    logger.error("[%s] 음성 연결 실패 - %s", interaction.guild.name, exc, exc_info=True)
+                    await self.respond(interaction, self.embeds.error(f"음성 채널 연결 실패: {exc}"))
+                    return
+                player = self.registry.create(
+                    guild=interaction.guild, text_channel=interaction.channel,
+                    voice_client=voice_client,
+                )
         player.set_text_channel(interaction.channel)
 
         # 4) 해석
@@ -85,7 +131,7 @@ class PlaybackCog(MusicCog):
             if count == 0:
                 await self.respond(
                     interaction,
-                    self.embeds.warning(f"플레이리스트 '{result.title}'에서 유효한 곡을 찾지 못했습니다."),
+                    self.embeds.warning(f"플레이리스트 '{escape_text(result.title)}'에서 유효한 곡을 찾지 못했습니다."),
                 )
                 return
             await self.respond(
@@ -102,9 +148,13 @@ class PlaybackCog(MusicCog):
     @staticmethod
     def _download_error_message(exc: Exception) -> str:
         text = str(exc)
-        if "is not available" in text or "Private video" in text:
+        if any(
+            marker in text
+            for marker in ("is not available", "is unavailable", "has been removed", "Private video")
+        ):
             return "해당 영상을 찾을 수 없거나 비공개 영상입니다."
-        if "Unsupported URL" in text:
+        # generic 추출기를 끄면 yt-dlp는 "Unsupported URL" 대신 이 문구를 낸다.
+        if "Unsupported URL" in text or "No suitable extractor" in text:
             return "지원하지 않는 URL 형식입니다."
         return f"영상을 가져오는 중 오류 발생: {exc}"
 
@@ -120,7 +170,7 @@ class PlaybackCog(MusicCog):
             return
         await self.respond(
             interaction,
-            self.embeds.success(f"**{truncate_string(skipped.title, 40)}** 건너뛰었습니다."),
+            self.embeds.success(f"**{display_title(skipped.title, 40)}** 건너뛰었습니다."),
         )
 
     @app_commands.command(name="정지", description="음악 재생을 중지하고 봇을 퇴장시킵니다.")

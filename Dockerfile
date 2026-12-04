@@ -17,4 +17,8 @@ RUN pip install --upgrade pip && \
 
 COPY . .
 
+# discord.py는 SIGINT(KeyboardInterrupt)를 받으면 연결을 정리하고 종료한다.
+# PID 1로 실행되는 python은 처리기가 없는 SIGTERM을 무시하므로 중지 신호를 바꾼다.
+STOPSIGNAL SIGINT
+
 CMD ["python", "-m", "app"]

@@ -99,6 +99,7 @@ class _Guild:
 class _Source:
     def __init__(self, url):
         self.url = url
+        self.received_audio = True
 
 
 class _SourceFactory:
@@ -246,6 +247,29 @@ async def test_consecutive_failures_stop_playback():
     assert not vc.is_connected()
 
 
+async def test_repeat_one_no_audio_ends_stop_playback():
+    class _NoAudioFactory(_SourceFactory):
+        def create(self, track, volume):
+            src = super().create(track, volume)
+            src.received_audio = False  # 스트림 요청 거부로 오디오 데이터 없음
+            return src
+
+    player, vc, channel, destroyed, _, _ = _make_player(
+        settings=_settings(max_consecutive_failures=3), source_factory=_NoAudioFactory(),
+    )
+    player.toggle_repeat()  # ALL
+    player.toggle_repeat()  # ONE
+    # 길이를 모르는 곡은 시간 기준 판정에서 빠지므로 오디오 유무만으로 실패가 집계된다
+    for i in range(3):
+        player.add_track(_track("죽은곡%d" % i, duration=None))
+    for _ in range(3):
+        await _wait_until(lambda: vc.is_playing())
+        vc.finish_track()  # 오류 없는 종료
+    await _wait_until(lambda: destroyed == [1])
+    assert [s.url for s in vc.play_calls] == ["http://s/죽은곡%d" % i for i in range(3)]
+    assert not vc.is_connected()
+
+
 async def test_expired_stream_url_refreshed_before_play():
     player, vc, _, _, _, resolver = _make_player(
         settings=_settings(stream_url_ttl=1),
@@ -281,6 +305,47 @@ async def test_destroy_is_idempotent_and_cleans_up():
     assert presence[-1] is None  # presence 해제
 
 
+async def test_playlists_added_back_to_back_play_every_track_in_order():
+    def _playlist_track(name, index):
+        # 곡 길이를 비워 즉시 넘겨도 재생 실패로 세지 않게 한다
+        return _track("%s%d" % (name, index), duration=None)
+
+    class _PlaylistResolver(_Resolver):
+        size, batch = 25, 10
+
+        async def load_playlist_batch(self, url, start_index, requester):
+            end = min(start_index + self.batch, self.size + 1)
+            tracks = [_playlist_track(url, i) for i in range(start_index, end)]
+            return PlaylistBatch(tracks=tracks, entry_count=len(tracks))
+
+    vc = _FakeVoiceClient(_VoiceChannel(humans=1))
+
+    async def set_presence(track):
+        pass
+
+    player = GuildPlayer(
+        guild=_Guild(), text_channel=_Channel(), voice_client=vc,
+        settings=_settings(), resolver=_PlaylistResolver(), source_factory=_SourceFactory(),
+        embeds=EmbedFactory(), set_presence=set_presence, on_destroy=lambda gid: None,
+    )
+    played = []
+    try:
+        for name in ("A", "B"):  # /재생 으로 플레이리스트 두 개를 연달아 추가
+            player.set_playlist(name, 11, "@r")
+            player.add_tracks([_playlist_track(name, i) for i in range(1, 11)])
+        for _ in range(50):
+            await _wait_until(lambda: vc.is_playing())
+            played.append(vc.play_calls[-1].url.removeprefix("http://s/"))
+            vc.finish_track()
+        expected = (
+            ["A%d" % i for i in range(1, 11)] + ["B%d" % i for i in range(1, 11)]
+            + ["A%d" % i for i in range(11, 26)] + ["B%d" % i for i in range(11, 26)]
+        )
+        assert played == expected
+    finally:
+        await player.destroy(notify=False)
+
+
 async def test_playlist_autoload_feeds_queue():
     class _BatchResolver(_Resolver):
         def __init__(self):
@@ -310,5 +375,39 @@ async def test_playlist_autoload_feeds_queue():
         await _wait_until(lambda: vc.is_playing())
         assert resolver.batch_calls >= 1
         assert player.current.title.startswith("자동")
+    finally:
+        await player.destroy(notify=False)
+
+
+async def test_playlist_loads_next_batch_after_unplayable_only_batch():
+    class _UnplayableFirstResolver(_Resolver):
+        def __init__(self):
+            super().__init__()
+            self.starts = []
+
+        async def load_playlist_batch(self, url, start_index, requester):
+            self.starts.append(start_index)
+            if start_index == 11:  # 배치 전체가 재생 불가
+                return PlaylistBatch(tracks=[], entry_count=10)
+            if start_index == 21:
+                return PlaylistBatch(tracks=[_track("다음배치")], entry_count=1)
+            return PlaylistBatch(tracks=[], entry_count=0)
+
+    vc = _FakeVoiceClient(_VoiceChannel(humans=1))
+    resolver = _UnplayableFirstResolver()
+
+    async def set_presence(track):
+        pass
+
+    player = GuildPlayer(
+        guild=_Guild(), text_channel=_Channel(), voice_client=vc,
+        settings=_settings(), resolver=resolver, source_factory=_SourceFactory(),
+        embeds=EmbedFactory(), set_presence=set_presence, on_destroy=lambda gid: None,
+    )
+    try:
+        player.set_playlist("http://list", 11, "@r")  # 대기열이 빈 상태에서 배치 로드
+        await _wait_until(lambda: vc.is_playing())
+        assert resolver.starts[:2] == [11, 21]
+        assert player.current.title == "다음배치"
     finally:
         await player.destroy(notify=False)

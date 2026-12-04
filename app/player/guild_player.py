@@ -18,7 +18,7 @@ from ..config import Settings
 from ..domain.models import RepeatMode, Track
 from ..domain.playback import decide_next_track, is_playback_failure
 from ..domain.queue import TrackQueue
-from ..services.audio import AudioSourceFactory
+from ..services.audio import AudioSourceFactory, TrackedVolumeTransformer
 from ..services.resolver import TrackResolver
 from ..ui.embeds import EmbedFactory
 from .autoloader import PlaylistAutoLoader
@@ -58,6 +58,7 @@ class GuildPlayer:
         self._queue = TrackQueue()
         self._history: list[Track] = []
         self._current: Optional[Track] = None
+        self._source: Optional[TrackedVolumeTransformer] = None
         self._volume = settings.default_volume
         self._repeat = RepeatMode.OFF
         self._paused = False
@@ -123,7 +124,7 @@ class GuildPlayer:
         return len(tracks)
 
     def set_playlist(self, url: str, next_index: int, requester: str) -> None:
-        self._autoloader.set(url, next_index, requester)
+        self._autoloader.add(url, next_index, requester)
         self._new_track.set()  # 루프를 깨워 첫 배치 로드를 시작
 
     async def pause(self) -> bool:
@@ -201,10 +202,17 @@ class GuildPlayer:
         return pos
 
     # ---------- 내부 헬퍼 ----------
-    def _spawn(self, coro: Coroutine[Any, Any, Any]) -> None:
+    def _spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task:
         task = self._loop.create_task(coro)
         self._background.add(task)
         task.add_done_callback(self._background.discard)
+        return task
+
+    def _spawn_load(self, load: Coroutine[Any, Any, None]) -> None:
+        """배치 로드를 spawn하고, 끝나면 추가된 곡이 없어도 루프를 깨운다."""
+        task = self._spawn(load)
+        # 재생 가능한 곡이 없는 배치여도 루프가 다음 배치 로드를 판단하도록
+        task.add_done_callback(lambda _: self._new_track.set())
 
     def _channel_empty(self) -> bool:
         if not self._voice_client:
@@ -253,7 +261,7 @@ class GuildPlayer:
         logger.info("[%s] 재생 루프 시작", self.guild.name)
         while not self._destroyed:
             self._next.clear()
-            self._autoloader.maybe_load(self._queue.size(), self.add_tracks, self._spawn)
+            self._autoloader.maybe_load(self._queue.size(), self.add_tracks, self._spawn_load)
 
             if not self.is_connected():
                 await self.destroy(notify=False)
@@ -317,6 +325,7 @@ class GuildPlayer:
             if voice is None or not voice.is_connected():
                 raise RuntimeError("음성 연결이 끊어졌습니다.")
             source = self._source_factory.create(track, self._volume)
+            self._source = source
             voice.play(
                 source,
                 after=lambda e: self._loop.call_soon_threadsafe(self._on_finished, e),
@@ -347,10 +356,14 @@ class GuildPlayer:
         self._timer.stop()
         duration = self._current.duration if self._current else None
         skipped, self._skip_requested = self._skip_requested, False
+        source, self._source = self._source, None
+        received_audio = source is not None and source.received_audio
         if error:
             logger.error("[%s] 재생 중 오류 - %s", self.guild.name, error)
             self._spawn(self._notifier.send(self._embeds.error(f"재생 중 오류: {error}")))
-        if skipped or not is_playback_failure(error is not None, elapsed, duration):
+        if skipped or not is_playback_failure(
+            error is not None, elapsed, duration, received_audio=received_audio,
+        ):
             self._consecutive_failures = 0
         else:
             self._consecutive_failures += 1

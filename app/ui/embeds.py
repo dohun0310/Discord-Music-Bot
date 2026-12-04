@@ -7,7 +7,7 @@ from typing import Optional
 import discord
 
 from ..domain.models import RepeatMode, Track
-from .formatting import create_progress_bar, format_time, truncate_string
+from .formatting import create_progress_bar, display_title, format_time
 from .theme import Colors, Emoji
 
 
@@ -49,7 +49,7 @@ class EmbedFactory:
         self, track: Track, *, volume: float, repeat_mode: RepeatMode, queue_size: int,
     ) -> discord.Embed:
         embed = discord.Embed(title=f"{Emoji.MUSIC} 현재 재생 중", color=Colors.MUSIC)
-        desc = f"**[{truncate_string(track.title, 50)}]({track.webpage_url})**\n\n"
+        desc = f"**[{display_title(track.title, 50)}]({track.webpage_url})**\n\n"
         if track.duration:
             desc += f"{Emoji.TIME} `{format_time(track.duration)}`\n"
         desc += f"{Emoji.USER} {track.requester}\n"
@@ -80,7 +80,7 @@ class EmbedFactory:
     def track_added(self, track: Track, *, queue_position: int) -> discord.Embed:
         embed = discord.Embed(
             title=f"{Emoji.SUCCESS} 대기열에 추가됨",
-            description=f"**[{truncate_string(track.title, 50)}]({track.webpage_url})**",
+            description=f"**[{display_title(track.title, 50)}]({track.webpage_url})**",
             color=Colors.SUCCESS,
         )
         if track.duration:
@@ -95,7 +95,7 @@ class EmbedFactory:
         embed = discord.Embed(
             title=f"{Emoji.PLAYLIST} 플레이리스트 추가됨",
             description=(
-                f"**{truncate_string(title, 50)}**\n\n"
+                f"**{display_title(title, 50)}**\n\n"
                 f"{Emoji.MUSIC} `{count}곡` 추가됨\n{Emoji.USER} {requester}"
             ),
             color=Colors.SUCCESS,
@@ -110,7 +110,7 @@ class EmbedFactory:
         embed = discord.Embed(title=f"{Emoji.QUEUE} 음악 대기열", color=Colors.QUEUE)
 
         if current:
-            info = f"**[{truncate_string(current.title, 40)}]({current.webpage_url})**\n"
+            info = f"**[{display_title(current.title, 40)}]({current.webpage_url})**\n"
             if current.duration and position is not None:
                 bar = create_progress_bar(position, current.duration, 10)
                 info += f"`{format_time(position)}` {bar} `{format_time(current.duration)}`\n"
@@ -126,7 +126,7 @@ class EmbedFactory:
             lines = []
             for i, song in enumerate(snapshot[:max_display], 1):
                 dur = f" `{format_time(song.duration)}`" if song.duration else ""
-                lines.append(f"`{i}.` **{truncate_string(song.title, 35)}**{dur}")
+                lines.append(f"`{i}.` **{display_title(song.title, 35)}**{dur}")
             if len(snapshot) > max_display:
                 lines.append(f"\n*... 외 {len(snapshot) - max_display}곡*")
             queue_str = "\n".join(lines)
