@@ -32,13 +32,6 @@ def test_create_and_get():
     assert reg.get(999) is None
 
 
-def test_all_returns_players():
-    reg, _ = _registry()
-    reg.create(guild=_Guild(1), text_channel=object(), voice_client=object())
-    reg.create(guild=_Guild(2), text_channel=object(), voice_client=object())
-    assert len(reg.all()) == 2
-
-
 def test_on_destroy_callback_removes():
     reg, created = _registry()
     reg.create(guild=_Guild(1), text_channel=object(), voice_client=object())

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import functools
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -19,6 +20,7 @@ from .cogs.playback import PlaybackCog
 from .cogs.queue import QueueCog
 from .cogs.settings import SettingsCog
 from .domain.models import Track
+from .player.guild_player import GuildPlayer
 from .player.registry import PlayerRegistry
 from .services.audio import DEFAULT_FFMPEG_OPTIONS, FFmpegSourceFactory
 from .services.resolver import DEFAULT_YTDL_OPTIONS, YtDlpTrackResolver
@@ -62,10 +64,10 @@ def build_bot(settings: Settings) -> commands.Bot:
         executor=executor,
     )
     source_factory = FFmpegSourceFactory(DEFAULT_FFMPEG_OPTIONS)
-    registry = PlayerRegistry(
-        settings=settings, resolver=resolver, source_factory=source_factory,
-        embeds=embeds, set_presence=set_presence,
-    )
+    registry = PlayerRegistry(player_factory=functools.partial(
+        GuildPlayer, settings=settings, resolver=resolver,
+        source_factory=source_factory, embeds=embeds, set_presence=set_presence,
+    ))
 
     async def setup_hook() -> None:
         await bot.add_cog(PlaybackCog(bot, registry, embeds, settings, resolver))
@@ -112,12 +114,9 @@ def _register_events(bot: commands.Bot, registry: PlayerRegistry, embeds: EmbedF
             guild_name, cmd, user, format_command_args(interaction), error, exc_info=True,
         )
 
+        # 쿨다운이나 권한 검사를 붙인 명령이 없으므로 DM 사용만 따로 안내한다.
         if isinstance(error, app_commands.NoPrivateMessage):
             msg = "이 명령어는 DM에서 사용할 수 없습니다."
-        elif isinstance(error, app_commands.CommandOnCooldown):
-            msg = f"명령어를 너무 자주 사용하고 있습니다. {error.retry_after:.1f}초 후에 다시 시도해주세요."
-        elif isinstance(error, app_commands.BotMissingPermissions):
-            msg = f"봇에게 필요한 권한이 없습니다: {', '.join(error.missing_permissions)}"
         else:
             msg = "명령어 처리 중 오류가 발생했습니다."
 

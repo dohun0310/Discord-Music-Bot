@@ -38,5 +38,4 @@ class Emoji:
     ERROR = "❌"
     WARNING = "⚠️"
     INFO = "ℹ️"
-    DISCONNECT = "👋"
     EMPTY = "📭"

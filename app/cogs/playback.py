@@ -101,7 +101,9 @@ class PlaybackCog(MusicCog):
                     voice_client = await connect_voice(interaction.guild, channel)
                 except Exception as exc:  # noqa: BLE001
                     logger.error("[%s] 음성 연결 실패 - %s", interaction.guild.name, exc, exc_info=True)
-                    await self.respond(interaction, self.embeds.error(f"음성 채널 연결 실패: {exc}"))
+                    await self.respond(
+                        interaction, self.embeds.error(f"음성 채널 연결 실패: {escape_text(str(exc))}"),
+                    )
                     return
                 player = self.registry.create(
                     guild=interaction.guild, text_channel=interaction.channel,
@@ -117,11 +119,21 @@ class PlaybackCog(MusicCog):
             return
         except Exception as exc:  # noqa: BLE001
             logger.error("[%s] 정보 검색 실패 - %s", interaction.guild.name, exc, exc_info=True)
-            await self.respond(interaction, self.embeds.error(f"음악 정보를 가져오는 중 오류 발생: {exc}"))
+            await self.respond(
+                interaction,
+                self.embeds.error(f"음악 정보를 가져오는 중 오류 발생: {escape_text(str(exc))}"),
+            )
             return
 
         if result is None:
             await self.respond(interaction, self.embeds.error("검색 결과가 없거나 처리 중 오류가 발생했습니다."))
+            return
+
+        # 해석하는 동안 플레이어가 정리됐으면(빈 채널 종료, /정지 등) 곡을 넣어도 재생되지 않는다.
+        if not player.is_connected():
+            await self.respond(interaction, self.embeds.warning(
+                "곡 정보를 가져오는 동안 재생이 종료되었습니다. 다시 시도해주세요."
+            ))
             return
 
         # 5) 대기열 추가
@@ -156,7 +168,8 @@ class PlaybackCog(MusicCog):
         # generic 추출기를 끄면 yt-dlp는 "Unsupported URL" 대신 이 문구를 낸다.
         if "Unsupported URL" in text or "No suitable extractor" in text:
             return "지원하지 않는 URL 형식입니다."
-        return f"영상을 가져오는 중 오류 발생: {exc}"
+        # 오류 문구에는 곡 제목이나 사용자가 입력한 URL이 들어갈 수 있다.
+        return f"영상을 가져오는 중 오류 발생: {escape_text(text)}"
 
     @app_commands.command(name="스킵", description="현재 재생 중인 곡을 건너뜁니다.")
     @app_commands.guild_only()

@@ -21,6 +21,7 @@ from ..domain.queue import TrackQueue
 from ..services.audio import AudioSourceFactory, TrackedVolumeTransformer
 from ..services.resolver import TrackResolver
 from ..ui.embeds import EmbedFactory
+from ..ui.formatting import escape_text
 from .autoloader import PlaylistAutoLoader
 from .notifier import ChannelNotifier
 from .timer import PlaybackTimer
@@ -342,7 +343,7 @@ class GuildPlayer:
             )
         except Exception as exc:  # noqa: BLE001 - 재생 실패 시 다음 곡으로 진행
             logger.error("[%s] 재생 실패 - %s", self.guild.name, exc, exc_info=True)
-            await self._notifier.send(self._embeds.error(f"재생 오류: {exc}"))
+            await self._notifier.send(self._embeds.error(f"재생 오류: {escape_text(str(exc))}"))
             self._current = None
             self._paused = False
             self._consecutive_failures += 1
@@ -360,7 +361,9 @@ class GuildPlayer:
         received_audio = source is not None and source.received_audio
         if error:
             logger.error("[%s] 재생 중 오류 - %s", self.guild.name, error)
-            self._spawn(self._notifier.send(self._embeds.error(f"재생 중 오류: {error}")))
+            self._spawn(self._notifier.send(
+                self._embeds.error(f"재생 중 오류: {escape_text(str(error))}")
+            ))
         if skipped or not is_playback_failure(
             error is not None, elapsed, duration, received_audio=received_audio,
         ):
