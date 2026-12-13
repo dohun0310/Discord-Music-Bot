@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import functools
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -19,6 +20,7 @@ from .cogs.playback import PlaybackCog
 from .cogs.queue import QueueCog
 from .cogs.settings import SettingsCog
 from .domain.models import Track
+from .player.guild_player import GuildPlayer
 from .player.registry import PlayerRegistry
 from .services.audio import DEFAULT_FFMPEG_OPTIONS, FFmpegSourceFactory
 from .services.resolver import DEFAULT_YTDL_OPTIONS, YtDlpTrackResolver
@@ -62,10 +64,10 @@ def build_bot(settings: Settings) -> commands.Bot:
         executor=executor,
     )
     source_factory = FFmpegSourceFactory(DEFAULT_FFMPEG_OPTIONS)
-    registry = PlayerRegistry(
-        settings=settings, resolver=resolver, source_factory=source_factory,
-        embeds=embeds, set_presence=set_presence,
-    )
+    registry = PlayerRegistry(player_factory=functools.partial(
+        GuildPlayer, settings=settings, resolver=resolver,
+        source_factory=source_factory, embeds=embeds, set_presence=set_presence,
+    ))
 
     async def setup_hook() -> None:
         await bot.add_cog(PlaybackCog(bot, registry, embeds, settings, resolver))
