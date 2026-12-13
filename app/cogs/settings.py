@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-import logging
-
 import discord
 from discord import app_commands
 
 from ..domain.models import RepeatMode
 from ..ui.theme import Emoji
 from .base import MusicCog
-
-logger = logging.getLogger(__name__)
 
 
 class SettingsCog(MusicCog):
