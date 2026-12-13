@@ -11,6 +11,19 @@ from .formatting import create_progress_bar, display_title, format_time
 from .theme import Colors, Emoji
 
 
+def _track_embed(header: str, track: Track, color: discord.Color, max_length: int) -> discord.Embed:
+    """곡 제목을 임베드 제목으로 두고 원본 링크를 건다. 구분 문구는 작성자 줄에 둔다.
+
+    Discord는 마스킹 링크의 표시 텍스트 안에서 이스케이프를 처리하지 않아 백슬래시가 그대로 보인다.
+    그래서 곡 제목을 마스킹 링크에 넣지 않고, 임베드 제목의 링크(embed.url)를 쓴다.
+    """
+    embed = discord.Embed(
+        title=display_title(track.title, max_length), url=track.webpage_url, color=color,
+    )
+    embed.set_author(name=header)
+    return embed
+
+
 class EmbedFactory:
     """상태가 없는 임베드 빌더. 도메인 값/원시값만 받아 Embed를 만든다."""
 
@@ -48,8 +61,8 @@ class EmbedFactory:
     def now_playing(
         self, track: Track, *, volume: float, repeat_mode: RepeatMode, queue_size: int,
     ) -> discord.Embed:
-        embed = discord.Embed(title=f"{Emoji.MUSIC} 현재 재생 중", color=Colors.MUSIC)
-        desc = f"**[{display_title(track.title, 50)}]({track.webpage_url})**\n\n"
+        embed = _track_embed(f"{Emoji.MUSIC} 현재 재생 중", track, Colors.MUSIC, 50)
+        desc = ""
         if track.duration:
             desc += f"{Emoji.TIME} `{format_time(track.duration)}`\n"
         desc += f"{Emoji.USER} {track.requester}\n"
@@ -78,11 +91,7 @@ class EmbedFactory:
         return embed
 
     def track_added(self, track: Track, *, queue_position: int) -> discord.Embed:
-        embed = discord.Embed(
-            title=f"{Emoji.SUCCESS} 대기열에 추가됨",
-            description=f"**[{display_title(track.title, 50)}]({track.webpage_url})**",
-            color=Colors.SUCCESS,
-        )
+        embed = _track_embed(f"{Emoji.SUCCESS} 대기열에 추가됨", track, Colors.SUCCESS, 50)
         if track.duration:
             embed.add_field(name="길이", value=f"`{format_time(track.duration)}`", inline=True)
         embed.add_field(name="요청자", value=track.requester, inline=True)
@@ -107,10 +116,14 @@ class EmbedFactory:
         self, *, current: Optional[Track], position: Optional[float], paused: bool,
         snapshot: list[Track], volume: float, repeat_mode: RepeatMode, max_display: int,
     ) -> discord.Embed:
-        embed = discord.Embed(title=f"{Emoji.QUEUE} 음악 대기열", color=Colors.QUEUE)
+        header = f"{Emoji.QUEUE} 음악 대기열"
+        if current:
+            embed = _track_embed(header, current, Colors.QUEUE, 40)
+        else:
+            embed = discord.Embed(title=header, color=Colors.QUEUE)
 
         if current:
-            info = f"**[{display_title(current.title, 40)}]({current.webpage_url})**\n"
+            info = ""
             if current.duration and position is not None:
                 bar = create_progress_bar(position, current.duration, 10)
                 info += f"`{format_time(position)}` {bar} `{format_time(current.duration)}`\n"
