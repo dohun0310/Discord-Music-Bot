@@ -112,12 +112,9 @@ def _register_events(bot: commands.Bot, registry: PlayerRegistry, embeds: EmbedF
             guild_name, cmd, user, format_command_args(interaction), error, exc_info=True,
         )
 
+        # 쿨다운이나 권한 검사를 붙인 명령이 없으므로 DM 사용만 따로 안내한다.
         if isinstance(error, app_commands.NoPrivateMessage):
             msg = "이 명령어는 DM에서 사용할 수 없습니다."
-        elif isinstance(error, app_commands.CommandOnCooldown):
-            msg = f"명령어를 너무 자주 사용하고 있습니다. {error.retry_after:.1f}초 후에 다시 시도해주세요."
-        elif isinstance(error, app_commands.BotMissingPermissions):
-            msg = f"봇에게 필요한 권한이 없습니다: {', '.join(error.missing_permissions)}"
         else:
             msg = "명령어 처리 중 오류가 발생했습니다."
 
