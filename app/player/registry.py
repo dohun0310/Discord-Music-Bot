@@ -7,11 +7,7 @@ from typing import Callable, Optional
 
 import discord
 
-from ..config import Settings
-from ..services.audio import AudioSourceFactory
-from ..services.resolver import TrackResolver
-from ..ui.embeds import EmbedFactory
-from .guild_player import GuildPlayer, SetPresence
+from .guild_player import GuildPlayer
 
 logger = logging.getLogger(__name__)
 
@@ -19,41 +15,11 @@ PlayerFactory = Callable[..., GuildPlayer]
 
 
 class PlayerRegistry:
-    """플레이어 생성 의존성을 보관하고 새 GuildPlayer에 주입한다.
+    """길드별 GuildPlayer를 보관한다. 플레이어 생성은 주입받은 팩토리에 맡긴다."""
 
-    player_factory 주입 시(테스트용) 나머지 의존성 없이 동작한다. 기본 팩토리를
-    쓰려면 settings/resolver/source_factory/embeds/set_presence가 모두 필요하다.
-    """
-
-    def __init__(
-        self, *, settings: Optional[Settings] = None,
-        resolver: Optional[TrackResolver] = None,
-        source_factory: Optional[AudioSourceFactory] = None,
-        embeds: Optional[EmbedFactory] = None,
-        set_presence: Optional[SetPresence] = None,
-        player_factory: Optional[PlayerFactory] = None,
-    ) -> None:
-        self._settings = settings
-        self._resolver = resolver
-        self._source_factory = source_factory
-        self._embeds = embeds
-        self._set_presence = set_presence
-        self._player_factory = player_factory or self._default_factory
+    def __init__(self, *, player_factory: PlayerFactory) -> None:
+        self._player_factory = player_factory
         self._players: dict[int, GuildPlayer] = {}
-
-    def _default_factory(
-        self, *, guild: discord.Guild, text_channel, voice_client, on_destroy,
-    ) -> GuildPlayer:
-        deps = (self._settings, self._resolver, self._source_factory,
-                self._embeds, self._set_presence)
-        if any(dep is None for dep in deps):
-            raise RuntimeError("PlayerRegistry 의존성이 조립되지 않았습니다.")
-        return GuildPlayer(
-            guild=guild, text_channel=text_channel, voice_client=voice_client,
-            settings=self._settings, resolver=self._resolver,
-            source_factory=self._source_factory, embeds=self._embeds,
-            set_presence=self._set_presence, on_destroy=on_destroy,
-        )
 
     def get(self, guild_id: int) -> Optional[GuildPlayer]:
         return self._players.get(guild_id)
