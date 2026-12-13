@@ -40,9 +40,6 @@ class PlayerRegistry:
         self._players[guild.id] = player
         return player
 
-    def all(self) -> list[GuildPlayer]:
-        return list(self._players.values())
-
     async def notify_voice_state(
         self, member, before, after, bot_user_id: int,
     ) -> None:

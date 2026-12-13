@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-import logging
-
 import discord
 from discord import app_commands
 
 from ..ui.formatting import display_title
 from ..ui.theme import Emoji
 from .base import MusicCog
-
-logger = logging.getLogger(__name__)
 
 
 class QueueCog(MusicCog):

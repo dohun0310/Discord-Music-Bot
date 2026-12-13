@@ -64,7 +64,7 @@ class PlaylistAutoLoader:
                 playlist = self._pending[0]
                 try:
                     batch = await self._resolver.load_playlist_batch(
-                        playlist.url, playlist.next_index, playlist.requester or "자동 로드"
+                        playlist.url, playlist.next_index, playlist.requester
                     )
                 except Exception as exc:  # noqa: BLE001 - 로딩 실패 시 해당 플레이리스트만 포기
                     logger.error("[%s] 배치 로드 실패 - %s", self._guild_name, exc, exc_info=True)
