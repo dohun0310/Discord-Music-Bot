@@ -14,10 +14,6 @@ class ChannelNotifier:
         self._channel = channel
         self._guild_name = guild_name
 
-    @property
-    def channel(self) -> discord.abc.Messageable:
-        return self._channel
-
     def set_channel(self, channel: discord.abc.Messageable) -> None:
         self._channel = channel
 
