@@ -124,6 +124,13 @@ class PlaybackCog(MusicCog):
             await self.respond(interaction, self.embeds.error("검색 결과가 없거나 처리 중 오류가 발생했습니다."))
             return
 
+        # 해석하는 동안 플레이어가 정리됐으면(빈 채널 종료, /정지 등) 곡을 넣어도 재생되지 않는다.
+        if not player.is_connected():
+            await self.respond(interaction, self.embeds.warning(
+                "곡 정보를 가져오는 동안 재생이 종료되었습니다. 다시 시도해주세요."
+            ))
+            return
+
         # 5) 대기열 추가
         if isinstance(result, PlaylistResolution):
             player.set_playlist(result.original_url, result.next_start_index, interaction.user.mention)
