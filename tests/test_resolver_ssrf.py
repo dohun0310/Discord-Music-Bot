@@ -44,11 +44,16 @@ def local_server():
         server.server_close()
 
 
-def test_default_options_disable_generic_extractor():
-    assert DEFAULT_YTDL_OPTIONS["allowed_extractors"] == ["default", "-generic"]
+def test_default_options_allow_only_youtube_extractors():
+    assert DEFAULT_YTDL_OPTIONS["allowed_extractors"] == ["youtube.*"]
 
 
-@pytest.mark.parametrize("path", ["/admin", "/a.mp3"])
+@pytest.mark.parametrize("path", [
+    "/admin",
+    "/a.mp3",
+    # Mediasite 추출기는 호스트와 관계없이 이 경로 형식의 URL을 받는다.
+    "/Mediasite/Play/2db6c271681e4f199af3c60d1f82869b1d",
+])
 async def test_resolve_does_not_request_arbitrary_url(local_server, path):
     server, hits = local_server
     url = f"http://127.0.0.1:{server.server_address[1]}{path}"
@@ -65,3 +70,22 @@ async def test_resolve_does_not_request_arbitrary_url(local_server, path):
         executor.shutdown(wait=False)
 
     assert hits == []
+
+
+@pytest.mark.parametrize("query", [
+    "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    "https://youtu.be/dQw4w9WgXcQ",
+    "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
+    "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+    "https://www.youtube.com/playlist?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG",
+    "ytsearch:아이유 밤편지",
+])
+def test_youtube_inputs_still_have_an_allowed_extractor(query):
+    ytdl = yt_dlp.YoutubeDL(DEFAULT_YTDL_OPTIONS)
+    assert any(ie.suitable(query) for ie in ytdl._ies.values())
+
+
+def test_other_sites_are_not_allowed():
+    ytdl = yt_dlp.YoutubeDL(DEFAULT_YTDL_OPTIONS)
+    url = "https://soundcloud.com/rick-astley-official/never-gonna-give-you-up-4"
+    assert not any(ie.suitable(url) for ie in ytdl._ies.values())
