@@ -22,6 +22,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_YTDL_OPTIONS: dict[str, Any] = {
     "format": "bestaudio/best",
+    # 영상 주소에 재생목록 파라미터(list=)가 붙어 있으면 그 영상만 가져온다.
+    # 재생목록 주소(playlist?list=)는 그대로 재생목록으로 가져온다.
+    "noplaylist": True,
     "ignoreerrors": True,
     "logtostderr": False,
     "quiet": True,
