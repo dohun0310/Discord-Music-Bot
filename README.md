@@ -55,7 +55,7 @@ pytest
 
 ## 설치 방법
 
-1. **Python 버전**: Python 3.10 이상 (Docker 이미지는 `python:3.14-slim` 사용)  
+1. **Python 버전**: Python 3.11 이상 (Docker 이미지는 `python:3.14-slim` 사용)  
 2. **FFmpeg 설치**: 음원을 재생하려면 `ffmpeg`가 `PATH`에 있어야 합니다. (Docker 이미지에는 포함되어 있습니다.)
 3. **의존성 설치**:  
    ```bash
