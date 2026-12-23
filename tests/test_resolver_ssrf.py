@@ -60,7 +60,7 @@ async def test_resolve_does_not_request_arbitrary_url(local_server, path):
     executor = ThreadPoolExecutor(max_workers=1)
     try:
         resolver = YtDlpTrackResolver(
-            ytdl_options=DEFAULT_YTDL_OPTIONS, batch_size=10, executor=executor,
+            ytdl_options=DEFAULT_YTDL_OPTIONS, batch_size=10, first_batch_size=10, executor=executor,
         )
         # 해석 실패를 None으로 돌려주든 DownloadError로 알리든, 요청이 없어야 한다.
         with contextlib.suppress(yt_dlp.utils.DownloadError):

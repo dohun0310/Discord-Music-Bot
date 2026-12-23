@@ -38,7 +38,8 @@ def executor():
 
 def _resolver(executor, pages, calls):
     return YtDlpTrackResolver(
-        ytdl_options={}, batch_size=10, executor=executor, ytdl_factory=_fake_ytdl(pages, calls),
+        ytdl_options={}, batch_size=10, first_batch_size=10, executor=executor,
+        ytdl_factory=_fake_ytdl(pages, calls),
     )
 
 
@@ -93,6 +94,25 @@ async def test_resolve_does_not_load_more_for_empty_playlist(executor):
     res = await _resolver(executor, pages, calls).resolve("https://www.youtube.com/playlist?list=x", "@r")
     assert res.tracks == []
     assert len(calls) == 1
+
+
+async def test_first_batch_is_small_and_later_batches_use_batch_size(executor):
+    calls = []
+    pages = {
+        "1-3": {"title": "리스트", "webpage_url": "http://list",
+                "entries": [_entry("a"), _entry("b"), _entry("c")]},
+        "4-13": {"entries": [_entry("d")]},
+    }
+    resolver = YtDlpTrackResolver(
+        ytdl_options={}, batch_size=10, first_batch_size=3, executor=executor,
+        ytdl_factory=_fake_ytdl(pages, calls),
+    )
+    res = await resolver.resolve("https://www.youtube.com/playlist?list=x", "@r")
+    assert [t.title for t in res.tracks] == ["a", "b", "c"]
+    assert res.next_start_index == 4
+    batch = await resolver.load_playlist_batch(res.original_url, res.next_start_index, "@r")
+    assert [t.title for t in batch.tracks] == ["d"]
+    assert [items for _, items in calls] == ["1-3", "4-13"]
 
 
 class _PlaylistPlayer(_Player):

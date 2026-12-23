@@ -44,7 +44,7 @@ def executor():
 
 def _resolver(executor, factory=yt_dlp.YoutubeDL, options=None):
     return YtDlpTrackResolver(
-        ytdl_options=options if options is not None else {}, batch_size=10,
+        ytdl_options=options if options is not None else {}, batch_size=10, first_batch_size=10,
         executor=executor, ytdl_factory=factory,
     )
 

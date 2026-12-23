@@ -18,6 +18,7 @@ class Settings:
     max_queue_display: int = 10
     lazy_load_threshold: int = 3     # 플레이리스트 자동 로딩 임계값
     playlist_batch_size: int = 10
+    playlist_first_batch_size: int = 3  # /재생에 응답하기 전에 불러올 플레이리스트 곡 수
     default_volume: float = 0.5
     max_volume: float = 2.0
     opus_bitrate: int = 128          # Opus 인코더 비트레이트(kbps)
