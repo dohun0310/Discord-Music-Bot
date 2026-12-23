@@ -70,7 +70,7 @@ def guild():
 
 async def test_connects_when_no_voice_client(guild):
     channel = _VoiceChannel(guild, "보이스A")
-    voice_client = await connect_voice(guild, channel)
+    voice_client = await connect_voice(guild, channel, recovery_timeout=1.0)
     assert channel.connect_calls == 1
     assert voice_client is guild.voice_client
 
@@ -79,7 +79,7 @@ async def test_reuses_connected_leftover_in_same_channel(guild):
     channel = _VoiceChannel(guild, "보이스A")
     leftover = _VoiceClient(guild, channel)
     guild.voice_client = leftover
-    assert await connect_voice(guild, channel) is leftover
+    assert await connect_voice(guild, channel, recovery_timeout=1.0) is leftover
     assert channel.connect_calls == 0
     assert leftover.calls == []
 
@@ -89,7 +89,7 @@ async def test_moves_connected_leftover_to_user_channel(guild):
     new = _VoiceChannel(guild, "보이스B")
     leftover = _VoiceClient(guild, old)
     guild.voice_client = leftover
-    assert await connect_voice(guild, new) is leftover
+    assert await connect_voice(guild, new, recovery_timeout=1.0) is leftover
     assert leftover.calls == [("move_to", new)]
     assert new.connect_calls == 0
 
@@ -103,7 +103,7 @@ async def test_failed_move_raises(guild):
     new = _VoiceChannel(guild, "보이스B")
     guild.voice_client = _StuckVoiceClient(guild, old)
     with pytest.raises(RuntimeError):
-        await connect_voice(guild, new)
+        await connect_voice(guild, new, recovery_timeout=1.0)
 
 
 async def test_waits_for_reconnecting_leftover_and_reuses_it(guild):
@@ -157,6 +157,9 @@ class _Player:
 
     def is_connected(self):
         return self.voice_client.is_connected()
+
+    async def wait_for_reconnect(self):
+        return self.is_connected()
 
     @property
     def voice_channel(self):
@@ -248,3 +251,97 @@ async def test_concurrent_play_connects_once(guild):
     assert channel.connect_calls == 1
     assert len(registry.created) == 1
     assert all("연결 실패" not in (embed.description or "") for embed in first.sent + second.sent)
+
+
+# ---------- 음성 재연결 ----------
+
+class _ReconnectingPlayer(_Player):
+    """재연결을 기다리는 동안 음성 연결이 복구되거나(reconnects=True) 끝내 끊기는 플레이어."""
+
+    def __init__(self, voice_client, reconnects):
+        super().__init__(voice_client)
+        self.reconnects = reconnects
+        self.destroyed = False
+
+    async def wait_for_reconnect(self):
+        await asyncio.sleep(0.01)
+        if self.reconnects:
+            self.voice_client._connected = True
+        return self.reconnects
+
+    async def destroy(self, notify=True):
+        self.destroyed = True
+
+
+def _cog(registry, recovery_timeout=1.0):
+    return PlaybackCog(
+        bot=object(), registry=registry, embeds=EmbedFactory(),
+        settings=Settings(bot_token=None, log_level="INFO", voice_recovery_timeout=recovery_timeout),
+        resolver=_Resolver(),
+    )
+
+
+async def test_play_keeps_player_that_reconnects(guild):
+    channel = _VoiceChannel(guild, "보이스A")
+    voice_client = _VoiceClient(guild, channel, connected=False)
+    guild.voice_client = voice_client
+    registry = _Registry()
+    player = _ReconnectingPlayer(voice_client, reconnects=True)
+    registry.players[guild.id] = player
+    await PlaybackCog.play.callback(_cog(registry), _Interaction(guild, channel), "곡")
+    assert player.destroyed is False
+    assert registry.created == []
+    assert channel.connect_calls == 0
+
+
+async def test_play_replaces_player_that_does_not_reconnect(guild):
+    channel = _VoiceChannel(guild, "보이스A")
+    registry = _Registry()
+    player = _ReconnectingPlayer(_VoiceClient(guild, channel, connected=False), reconnects=False)
+    registry.players[guild.id] = player
+    await PlaybackCog.play.callback(_cog(registry), _Interaction(guild, channel), "곡")
+    assert player.destroyed is True
+    assert channel.connect_calls == 1
+    assert len(registry.created) == 1
+
+
+async def test_play_waits_for_leftover_voice_client_as_long_as_settings_say(guild):
+    """플레이어 없이 재연결 중인 VoiceClient는 voice_recovery_timeout만큼만 기다린다."""
+    channel = _VoiceChannel(guild, "보이스A")
+    guild.voice_client = _VoiceClient(guild, channel, connected=False)
+    interaction = _Interaction(guild, channel)
+    await asyncio.wait_for(
+        PlaybackCog.play.callback(_cog(_Registry(), recovery_timeout=0.05), interaction, "곡"),
+        timeout=1.0,
+    )
+    assert "음성 채널 연결 실패" in interaction.sent[-1].description
+
+
+async def test_stop_disconnects_leftover_voice_client_without_player(guild):
+    channel = _VoiceChannel(guild, "보이스A")
+    leftover = _VoiceClient(guild, channel)
+    guild.voice_client = leftover
+    interaction = _Interaction(guild, channel)
+    await PlaybackCog.stop.callback(_cog(_Registry()), interaction)
+    assert leftover.calls == [("disconnect", True)]
+    assert "연결을 종료했습니다" in interaction.sent[-1].description
+
+
+async def test_stop_leaves_reconnecting_leftover_alone(guild):
+    channel = _VoiceChannel(guild, "보이스A")
+    leftover = _VoiceClient(guild, channel, connected=False)
+    guild.voice_client = leftover
+    interaction = _Interaction(guild, channel)
+    await PlaybackCog.stop.callback(_cog(_Registry()), interaction)
+    assert leftover.calls == []
+    assert "복구하는 중" in interaction.sent[-1].description
+
+
+async def test_stop_leftover_requires_same_channel(guild):
+    channel = _VoiceChannel(guild, "보이스A")
+    leftover = _VoiceClient(guild, channel)
+    guild.voice_client = leftover
+    interaction = _Interaction(guild, _VoiceChannel(guild, "보이스B"))
+    await PlaybackCog.stop.callback(_cog(_Registry()), interaction)
+    assert leftover.calls == []
+    assert "같은 음성 채널" in interaction.sent[-1].description

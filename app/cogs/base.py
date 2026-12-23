@@ -65,9 +65,17 @@ class MusicCog(commands.Cog):
         player = await self.require_player(interaction)
         if player is None:
             return None
-        voice = getattr(interaction.user, "voice", None)
-        channel = voice.channel if voice else None
-        if channel is None or channel != player.voice_channel:
-            await self.warn(interaction, "봇과 같은 음성 채널에 있어야 사용할 수 있는 명령어입니다.")
+        if not await self.require_same_channel(interaction, player.voice_channel):
             return None
         return player
+
+    async def require_same_channel(
+        self, interaction: discord.Interaction, channel: Optional[discord.abc.Connectable],
+    ) -> bool:
+        """사용자가 봇이 있는 음성 채널(channel)에 있으면 True, 아니면 경고 후 False."""
+        voice = getattr(interaction.user, "voice", None)
+        user_channel = voice.channel if voice else None
+        if user_channel is None or user_channel != channel:
+            await self.warn(interaction, "봇과 같은 음성 채널에 있어야 사용할 수 있는 명령어입니다.")
+            return False
+        return True
