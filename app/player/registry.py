@@ -48,7 +48,7 @@ class PlayerRegistry:
         if player is None:
             return
         if member.id == bot_user_id and before.channel and not after.channel:
-            logger.info("[%s] 봇 음성 연결 해제 감지 - 플레이어 정리", member.guild.name)
-            await player.destroy(notify=False)
+            logger.info("[%s] 봇 음성 연결 해제 감지 - 재연결 확인", member.guild.name)
+            await player.on_voice_disconnected()
             return
         player.on_voice_members_changed()

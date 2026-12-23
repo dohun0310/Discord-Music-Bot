@@ -30,6 +30,8 @@ logger = logging.getLogger(__name__)
 
 SetPresence = Callable[[Optional[Track]], Awaitable[None]]
 
+VOICE_RECOVERY_POLL = 0.5  # 음성 연결이 복구됐는지 확인하는 간격(초)
+
 
 class GuildPlayer:
     def __init__(
@@ -108,6 +110,25 @@ class GuildPlayer:
 
     def is_connected(self) -> bool:
         return bool(self._voice_client and self._voice_client.is_connected())
+
+    async def wait_for_reconnect(self) -> bool:
+        """끊긴 음성 연결을 discord.py가 복구할 때까지 기다린다.
+
+        discord.py는 음성 웹소켓이 끊기면 채널을 잠시 나갔다가 같은 VoiceClient로 다시
+        들어온다. 다시 연결되면 True를 반환한다. 정리된 플레이어이거나, discord.py가
+        VoiceClient를 캐시에서 제거했거나(재연결 포기, 강제 퇴장), 시간이 지나면 False다.
+        """
+        voice = self._voice_client
+        if voice is None:
+            return False
+        deadline = self._loop.time() + self._settings.voice_recovery_timeout
+        while not self._destroyed and self.guild.voice_client is voice:
+            if voice.is_connected():
+                return True
+            if self._loop.time() >= deadline:
+                return False
+            await asyncio.sleep(VOICE_RECOVERY_POLL)
+        return False
 
     def set_text_channel(self, channel: discord.abc.Messageable) -> None:
         self._notifier.set_channel(channel)
@@ -220,6 +241,19 @@ class GuildPlayer:
             return True
         return not [m for m in self._voice_client.channel.members if not m.bot]
 
+    # ---------- 음성 상태 이벤트 ----------
+    async def on_voice_disconnected(self) -> None:
+        """봇이 음성 채널에서 나갔다는 이벤트를 받으면 registry가 호출한다.
+
+        discord.py가 재연결하는 동안에도 같은 이벤트가 오므로, 재연결을 기다렸다가
+        끝내 연결되지 않을 때만 정리한다.
+        """
+        if await self.wait_for_reconnect():
+            logger.info("[%s] 음성 재연결 확인 - 재생 유지", self.guild.name)
+            self._recheck_empty()  # 재연결하는 동안 바뀐 채널 인원 반영
+            return
+        await self.destroy(notify=False)
+
     # ---------- 빈 채널 감시 (이벤트 기반) ----------
     def on_voice_members_changed(self) -> None:
         """음성 상태 이벤트 수신 시 registry가 호출한다."""
@@ -264,7 +298,7 @@ class GuildPlayer:
             self._next.clear()
             self._autoloader.maybe_load(self._queue.size(), self.add_tracks, self._spawn_load)
 
-            if not self.is_connected():
+            if not self.is_connected() and not await self.wait_for_reconnect():
                 await self.destroy(notify=False)
                 return
             self._recheck_empty()  # 이벤트 유실 대비 안전망 (비차단)

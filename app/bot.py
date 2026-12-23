@@ -61,7 +61,7 @@ def build_bot(settings: Settings) -> commands.Bot:
     embeds = EmbedFactory()
     resolver = YtDlpTrackResolver(
         ytdl_options=DEFAULT_YTDL_OPTIONS, batch_size=settings.playlist_batch_size,
-        executor=executor,
+        first_batch_size=settings.playlist_first_batch_size, executor=executor,
     )
     source_factory = FFmpegSourceFactory(DEFAULT_FFMPEG_OPTIONS)
     registry = PlayerRegistry(player_factory=functools.partial(

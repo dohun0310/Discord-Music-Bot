@@ -11,7 +11,7 @@ import logging
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Optional, Protocol, Union
 
 import yt_dlp
@@ -22,6 +22,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_YTDL_OPTIONS: dict[str, Any] = {
     "format": "bestaudio/best",
+    # 영상 주소에 재생목록 파라미터(list=)가 붙어 있으면 그 영상만 가져온다.
+    # 재생목록 주소(playlist?list=)는 그대로 재생목록으로 가져온다.
+    "noplaylist": True,
     "ignoreerrors": True,
     "logtostderr": False,
     "quiet": True,
@@ -29,8 +32,9 @@ DEFAULT_YTDL_OPTIONS: dict[str, Any] = {
     "default_search": "auto",
     "source_address": "0.0.0.0",
     "extractor_args": {"youtube": {"player_client": ["visionos"]}},
-    # generic 추출기는 임의 URL에 요청을 보내므로 내부망 주소 접근(SSRF)을 막기 위해 끈다.
-    "allowed_extractors": ["default", "-generic"],
+    # YouTube 추출기만 쓴다. generic, Mediasite처럼 임의 주소에 요청을 보내는 추출기로
+    # 내부망 주소에 접근(SSRF)하지 못하게 한다.
+    "allowed_extractors": ["youtube.*"],
 }
 
 _REQUIRED_KEYS = ("url", "title", "webpage_url")
@@ -119,17 +123,18 @@ def build_resolution(
     data: dict[str, Any], *, query: str, requester: str, is_search: bool,
     resolved_at: Optional[float] = None,
 ) -> Optional[ResolveResult]:
-    """extract_info 결과(dict)를 도메인 결과로 변환한다 (초기 해석용, 순수)."""
+    """extract_info 결과(dict)를 도메인 결과로 변환한다 (초기 해석용, 순수).
+
+    플레이리스트는 재생할 수 있는 곡이 없어도 tracks가 빈 PlaylistResolution을 반환한다.
+    """
     if "entries" in data:
         valid = [
             t for t in (
                 _entry_to_track(e, requester, resolved_at) for e in data["entries"]
             ) if t
         ]
-        if not valid:
-            return None
         if is_search:
-            return TrackResolution(track=valid[0])
+            return TrackResolution(track=valid[0]) if valid else None
         title = data.get("title", "알 수 없는 플레이리스트")
         original_url = data.get("webpage_url") or data.get("original_url") or query
         return PlaylistResolution(
@@ -186,15 +191,22 @@ class _YtDlpLogger:
         logger.warning("yt-dlp 오류: %s", msg)
 
 
+# 첫 배치에 재생할 수 있는 곡이 없을 때 확인할 플레이리스트 항목 수의 상한.
+# 모든 곡을 가져오지 못하는 오류(예: YouTube의 봇 확인 요구)가 나도 /재생 응답이
+# 플레이리스트 끝까지 늦어지지 않게 한다.
+PLAYABLE_SEARCH_LIMIT = 50
+
+
 class YtDlpTrackResolver:
     """yt-dlp 기반 TrackResolver 구현."""
 
     def __init__(
-        self, *, ytdl_options: dict[str, Any], batch_size: int,
+        self, *, ytdl_options: dict[str, Any], batch_size: int, first_batch_size: int,
         executor: ThreadPoolExecutor, ytdl_factory=yt_dlp.YoutubeDL,
     ) -> None:
         self._options = ytdl_options
         self._batch_size = batch_size
+        self._first_batch_size = first_batch_size
         self._executor = executor
         self._ytdl_factory = ytdl_factory
 
@@ -221,16 +233,39 @@ class YtDlpTrackResolver:
 
     async def resolve(self, query: str, requester: str) -> Optional[ResolveResult]:
         target, is_search = build_query(query)
-        data, ytdl_logger = await self._extract_with_log(target, f"1-{self._batch_size}")
+        # 플레이리스트는 곡마다 정보를 가져오므로 첫 배치만 작게 불러와 바로 응답하고,
+        # 나머지는 재생하는 동안 PlaylistAutoLoader가 batch_size씩 불러온다.
+        data, ytdl_logger = await self._extract_with_log(target, f"1-{self._first_batch_size}")
         if data is None:
             # ignoreerrors 때문에 삼켜진 오류를 되살려 호출자가 원인을 안내할 수 있게 한다.
             if ytdl_logger.last_error is not None:
                 raise yt_dlp.utils.DownloadError(ytdl_logger.last_error)
             return None
-        return build_resolution(
+        result = build_resolution(
             data, query=query, requester=requester, is_search=is_search,
             resolved_at=time.monotonic(),
         )
+        if isinstance(result, PlaylistResolution) and not result.tracks and data["entries"]:
+            return await self._find_first_playable_batch(result, requester)
+        return result
+
+    async def _find_first_playable_batch(
+        self, playlist: PlaylistResolution, requester: str,
+    ) -> PlaylistResolution:
+        """재생할 수 있는 곡이 나올 때까지 다음 배치를 불러온다.
+
+        플레이리스트가 끝나거나 PLAYABLE_SEARCH_LIMIT번째 항목까지 확인해도 없으면
+        tracks가 빈 결과를 반환한다.
+        """
+        next_index = playlist.next_start_index
+        while next_index <= PLAYABLE_SEARCH_LIMIT:
+            batch = await self.load_playlist_batch(playlist.original_url, next_index, requester)
+            if batch.entry_count == 0:  # 플레이리스트 끝이거나 배치를 불러오지 못함
+                break
+            next_index += batch.entry_count  # 재생 불가 항목도 위치를 차지
+            if batch.tracks:
+                return replace(playlist, tracks=batch.tracks, next_start_index=next_index)
+        return replace(playlist, next_start_index=next_index)
 
     async def load_playlist_batch(
         self, url: str, start_index: int, requester: str

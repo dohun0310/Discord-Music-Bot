@@ -109,7 +109,8 @@ async def test_resolve_uses_running_loop_without_injected_loop():
     executor = ThreadPoolExecutor(max_workers=1)
     try:
         resolver = YtDlpTrackResolver(
-            ytdl_options={}, batch_size=10, executor=executor, ytdl_factory=_FakeYTDL,
+            ytdl_options={}, batch_size=10, first_batch_size=10, executor=executor,
+            ytdl_factory=_FakeYTDL,
         )
         result = await resolver.resolve("검색어", "@user")
     finally:
@@ -154,7 +155,8 @@ async def test_refresh_returns_new_track_preserving_requester():
     executor = ThreadPoolExecutor(max_workers=1)
     try:
         resolver = YtDlpTrackResolver(
-            ytdl_options={}, batch_size=10, executor=executor, ytdl_factory=_FakeYTDL,
+            ytdl_options={}, batch_size=10, first_batch_size=10, executor=executor,
+            ytdl_factory=_FakeYTDL,
         )
         refreshed = await resolver.refresh(old)
     finally:
