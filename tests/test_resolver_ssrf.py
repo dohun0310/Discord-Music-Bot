@@ -1,6 +1,5 @@
-"""/재생 URL로 임의 주소(내부망 포함)에 요청을 보내지 않는지 검증한다 (#42)."""
+"""/재생 URL로 내부망 주소에 요청을 보내지 않는지, YouTube 밖의 사이트는 허용되는지 검증한다 (#42, #78)."""
 
-import contextlib
 import http.server
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -8,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 import yt_dlp
 
-from app.services.resolver import DEFAULT_YTDL_OPTIONS, YtDlpTrackResolver
+from app.services.resolver import DEFAULT_YTDL_OPTIONS, TrackResolution, YtDlpTrackResolver
 
 
 class _RecordingHandler(http.server.BaseHTTPRequestHandler):
@@ -44,8 +43,15 @@ def local_server():
         server.server_close()
 
 
-def test_default_options_allow_only_youtube_extractors():
-    assert DEFAULT_YTDL_OPTIONS["allowed_extractors"] == ["youtube.*"]
+def _resolver(executor):
+    return YtDlpTrackResolver(
+        ytdl_options=DEFAULT_YTDL_OPTIONS, batch_size=10, first_batch_size=10, executor=executor,
+    )
+
+
+def test_default_options_do_not_restrict_extractors():
+    # yt-dlp가 지원하는 모든 추출기를 쓴다. 내부망 차단은 추출기 목록이 아니라 주소 검사로 한다.
+    assert "allowed_extractors" not in DEFAULT_YTDL_OPTIONS
 
 
 @pytest.mark.parametrize("path", [
@@ -59,17 +65,33 @@ async def test_resolve_does_not_request_arbitrary_url(local_server, path):
     url = f"http://127.0.0.1:{server.server_address[1]}{path}"
     executor = ThreadPoolExecutor(max_workers=1)
     try:
-        resolver = YtDlpTrackResolver(
-            ytdl_options=DEFAULT_YTDL_OPTIONS, batch_size=10, first_batch_size=10, executor=executor,
-        )
-        # 해석 실패를 None으로 돌려주든 DownloadError로 알리든, 요청이 없어야 한다.
-        with contextlib.suppress(yt_dlp.utils.DownloadError):
-            result = await resolver.resolve(url, "@user")
-            assert result is None
+        # 내부망 주소는 yt-dlp를 실행하기 전에 거부되므로 요청이 전혀 발생하지 않는다.
+        with pytest.raises(yt_dlp.utils.DownloadError):
+            await _resolver(executor).resolve(url, "@user")
     finally:
         executor.shutdown(wait=False)
 
     assert hits == []
+
+
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1/a.mp3",
+    "http://10.0.0.1/a.mp3",
+    "http://172.16.0.1/a.mp3",
+    "http://192.168.0.1/a.mp3",
+    "http://169.254.169.254/latest/meta-data",
+    "http://[::1]/a.mp3",
+    "http://localhost/a.mp3",
+])
+async def test_private_addresses_are_rejected(url):
+    executor = ThreadPoolExecutor(max_workers=1)
+    try:
+        with pytest.raises(yt_dlp.utils.DownloadError) as exc_info:
+            await _resolver(executor).resolve(url, "@user")
+    finally:
+        executor.shutdown(wait=False)
+
+    assert "내부망" in str(exc_info.value)
 
 
 @pytest.mark.parametrize("query", [
@@ -80,12 +102,44 @@ async def test_resolve_does_not_request_arbitrary_url(local_server, path):
     "https://www.youtube.com/playlist?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG",
     "ytsearch:아이유 밤편지",
 ])
-def test_youtube_inputs_still_have_an_allowed_extractor(query):
+def test_youtube_inputs_have_extractors(query):
     ytdl = yt_dlp.YoutubeDL(DEFAULT_YTDL_OPTIONS)
     assert any(ie.suitable(query) for ie in ytdl._ies.values())
 
 
-def test_other_sites_are_not_allowed():
+@pytest.mark.parametrize("url", [
+    "https://soundcloud.com/rick-astley-official/never-gonna-give-you-up-4",
+    "https://vimeo.com/76979871",
+    "https://www.dailymotion.com/video/x86pgux",
+])
+def test_other_sites_have_extractors(url):
     ytdl = yt_dlp.YoutubeDL(DEFAULT_YTDL_OPTIONS)
-    url = "https://soundcloud.com/rick-astley-official/never-gonna-give-you-up-4"
-    assert not any(ie.suitable(url) for ie in ytdl._ies.values())
+    assert any(ie.suitable(url) for ie in ytdl._ies.values())
+
+
+async def test_public_non_youtube_url_reaches_ytdlp():
+    """공용 주소의 YouTube 밖 URL은 추출기 제한 없이 yt-dlp에 전달된다."""
+    seen = []
+
+    def factory(opts):
+        class _Fake:
+            def extract_info(self, query, download=False):
+                seen.append(query)
+                return {"url": "http://stream", "title": "트랙", "webpage_url": query}
+
+        return _Fake()
+
+    executor = ThreadPoolExecutor(max_workers=1)
+    try:
+        resolver = YtDlpTrackResolver(
+            ytdl_options=DEFAULT_YTDL_OPTIONS, batch_size=10, first_batch_size=10,
+            executor=executor, ytdl_factory=factory,
+        )
+        result = await resolver.resolve(
+            "https://soundcloud.com/rick-astley-official/never-gonna-give-you-up-4", "@user",
+        )
+    finally:
+        executor.shutdown(wait=False)
+
+    assert seen == ["https://soundcloud.com/rick-astley-official/never-gonna-give-you-up-4"]
+    assert isinstance(result, TrackResolution)

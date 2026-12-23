@@ -1,7 +1,5 @@
 """yt-dlp가 ignoreerrors로 삼킨 오류를 resolve()가 DownloadError로 알리는지 검증한다 (#43)."""
 
-import http.server
-import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -78,35 +76,12 @@ async def test_load_playlist_batch_stays_empty_on_reported_error(executor):
     assert batch == PlaylistBatch(tracks=[], entry_count=0)
 
 
-class _HtmlHandler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        body = b"<html><head><title>page</title></head><body>no media</body></html>"
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *args):
-        pass
-
-
-@pytest.fixture
-def html_url():
-    server = http.server.HTTPServer(("127.0.0.1", 0), _HtmlHandler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        yield f"http://127.0.0.1:{server.server_address[1]}/page"
-    finally:
-        server.shutdown()
-        server.server_close()
-
-
-async def test_resolve_raises_download_error_for_unsupported_url(executor, html_url):
-    resolver = _resolver(executor, options=DEFAULT_YTDL_OPTIONS)
+async def test_resolve_raises_download_error_for_unsupported_url(executor):
+    # 모든 추출기가 열려 있어 http 주소는 대응하는 추출기를 찾지 못하는 일이 없으므로,
+    # yt-dlp가 보고한 Unsupported URL 오류가 resolve()까지 전달되는지 확인한다.
+    factory = _fake_ytdl(None, errors=["ERROR: Unsupported URL: https://example.com/no-extractor"])
     with pytest.raises(yt_dlp.utils.DownloadError) as exc_info:
-        await resolver.resolve(html_url, "@user")
-    # generic 추출기가 켜져 있으면 "Unsupported URL", 꺼져 있으면 "No suitable extractor"다.
-    message = str(exc_info.value)
-    assert "Unsupported URL" in message or "No suitable extractor" in message
-    assert html_url in message
+        await _resolver(executor, factory, options=DEFAULT_YTDL_OPTIONS).resolve(
+            "https://example.com/no-extractor", "@user",
+        )
+    assert "Unsupported URL" in str(exc_info.value)
