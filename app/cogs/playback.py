@@ -194,14 +194,33 @@ class PlaybackCog(MusicCog):
     @app_commands.command(name="정지", description="음악 재생을 중지하고 봇을 퇴장시킵니다.")
     @app_commands.guild_only()
     async def stop(self, interaction: discord.Interaction) -> None:
-        player = await self.require_control(interaction)
-        if not player:
-            return
-        await player.destroy(notify=False)
+        if self.registry.get(interaction.guild.id) is None and interaction.guild.voice_client:
+            if not await self._disconnect_leftover_voice(interaction):
+                return
+        else:
+            player = await self.require_control(interaction)
+            if not player:
+                return
+            await player.destroy(notify=False)
         await self.respond(
             interaction,
             self.embeds.message(f"{Emoji.STOP} 음악 재생을 중지하고 연결을 종료했습니다."),
         )
+
+    async def _disconnect_leftover_voice(self, interaction: discord.Interaction) -> bool:
+        """플레이어 없이 남은 음성 연결을 끊는다. 끊었으면 True, 경고만 보냈으면 False.
+
+        플레이어를 정리한 뒤에 discord.py의 재연결이 끝나면 봇이 플레이어 없이 채널에 남는다.
+        """
+        voice_client = interaction.guild.voice_client
+        if not voice_client.is_connected():
+            # 재연결 중인 연결을 끊으면 discord.py의 재연결 태스크가 나중에 새 연결까지 정리한다.
+            await self.warn(interaction, "음성 연결을 복구하는 중입니다. 잠시 후 다시 시도해주세요.")
+            return False
+        if not await self.require_same_channel(interaction, voice_client.channel):
+            return False
+        await voice_client.disconnect(force=True)
+        return True
 
     @app_commands.command(name="일시정지", description="음악 재생을 일시정지합니다.")
     @app_commands.guild_only()
