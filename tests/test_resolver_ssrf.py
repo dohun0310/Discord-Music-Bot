@@ -44,8 +44,8 @@ def local_server():
         server.server_close()
 
 
-def test_default_options_disable_generic_extractor():
-    assert DEFAULT_YTDL_OPTIONS["allowed_extractors"] == ["default", "-generic"]
+def test_default_options_allow_only_youtube_extractors():
+    assert DEFAULT_YTDL_OPTIONS["allowed_extractors"] == ["youtube.*"]
 
 
 @pytest.mark.parametrize("path", ["/admin", "/a.mp3"])
