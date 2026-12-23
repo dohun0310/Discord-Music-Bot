@@ -4,6 +4,9 @@ pipeline {
     options {
         skipDefaultCheckout(true)
         disableConcurrentBuilds()
+        // 멈춘 빌드가 다음 빌드를 계속 기다리게 하지 않도록 전체 실행 시간을 제한한다.
+        // linux/arm/v7 이미지는 QEMU에서 PyNaCl과 cffi를 소스로 빌드하므로 넉넉하게 잡는다.
+        timeout(time: 120, unit: 'MINUTES')
     }
 
     parameters {
