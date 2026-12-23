@@ -48,7 +48,8 @@ async def test_resolve_sends_search_prefix_to_ytdl():
     executor = ThreadPoolExecutor(max_workers=1)
     try:
         resolver = YtDlpTrackResolver(
-            ytdl_options={}, batch_size=10, executor=executor, ytdl_factory=_FakeYTDL,
+            ytdl_options={}, batch_size=10, first_batch_size=10, executor=executor,
+            ytdl_factory=_FakeYTDL,
         )
         result = await resolver.resolve("helloworldx", "@r")
     finally:

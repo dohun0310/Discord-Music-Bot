@@ -197,11 +197,12 @@ class YtDlpTrackResolver:
     """yt-dlp 기반 TrackResolver 구현."""
 
     def __init__(
-        self, *, ytdl_options: dict[str, Any], batch_size: int,
+        self, *, ytdl_options: dict[str, Any], batch_size: int, first_batch_size: int,
         executor: ThreadPoolExecutor, ytdl_factory=yt_dlp.YoutubeDL,
     ) -> None:
         self._options = ytdl_options
         self._batch_size = batch_size
+        self._first_batch_size = first_batch_size
         self._executor = executor
         self._ytdl_factory = ytdl_factory
 
@@ -228,7 +229,9 @@ class YtDlpTrackResolver:
 
     async def resolve(self, query: str, requester: str) -> Optional[ResolveResult]:
         target, is_search = build_query(query)
-        data, ytdl_logger = await self._extract_with_log(target, f"1-{self._batch_size}")
+        # 플레이리스트는 곡마다 정보를 가져오므로 첫 배치만 작게 불러와 바로 응답하고,
+        # 나머지는 재생하는 동안 PlaylistAutoLoader가 batch_size씩 불러온다.
+        data, ytdl_logger = await self._extract_with_log(target, f"1-{self._first_batch_size}")
         if data is None:
             # ignoreerrors 때문에 삼켜진 오류를 되살려 호출자가 원인을 안내할 수 있게 한다.
             if ytdl_logger.last_error is not None:

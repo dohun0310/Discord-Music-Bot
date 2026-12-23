@@ -38,7 +38,8 @@ def executor():
 
 def _resolver(executor, pages, calls):
     return YtDlpTrackResolver(
-        ytdl_options={}, batch_size=10, executor=executor, ytdl_factory=_fake_ytdl(pages, calls),
+        ytdl_options={}, batch_size=10, first_batch_size=10, executor=executor,
+        ytdl_factory=_fake_ytdl(pages, calls),
     )
 
 
