@@ -143,14 +143,14 @@ class PlaybackCog(MusicCog):
 
         # 5) 대기열 추가
         if isinstance(result, PlaylistResolution):
-            player.set_playlist(result.original_url, result.next_start_index, interaction.user.mention)
-            count = player.add_tracks(result.tracks)
-            if count == 0:
+            if not result.tracks:
                 await self.respond(
                     interaction,
                     self.embeds.warning(f"플레이리스트 '{escape_text(result.title)}'에서 유효한 곡을 찾지 못했습니다."),
                 )
                 return
+            player.set_playlist(result.original_url, result.next_start_index, interaction.user.mention)
+            count = player.add_tracks(result.tracks)
             await self.respond(
                 interaction,
                 self.embeds.playlist_added(result.title, count=count, requester=interaction.user.mention),
