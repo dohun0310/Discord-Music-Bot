@@ -147,10 +147,13 @@ Build: ${env.BUILD_URL}"""
                                 returnStatus: true,
                                 script: '''
                                     set +x
-                                    curl --silent --show-error --fail --max-time 10 --output /dev/null \
-                                        --data-urlencode "chat_id=${TELEGRAM_ID}" \
-                                        --data-urlencode "text=${TELEGRAM_MESSAGE}" \
-                                        "${TELEGRAM_API_BASE:-https://api.telegram.org}/bot${TELEGRAM_TOKEN}/sendMessage"
+                                    # 토큰이 든 주소는 셸 내장 printf로 curl 설정 파일 형식으로 만들어 stdin으로 넘긴다.
+                                    # 명령 인자에 넣으면 실행 중에 /proc/<pid>/cmdline에서 보인다.
+                                    printf 'url = "https://api.telegram.org/bot%s/sendMessage"\\n' "${TELEGRAM_TOKEN}" \
+                                        | curl --silent --show-error --fail --max-time 10 --output /dev/null \
+                                            --config - \
+                                            --data-urlencode "chat_id=${TELEGRAM_ID}" \
+                                            --data-urlencode "text=${TELEGRAM_MESSAGE}"
                                 '''
                             )
 
