@@ -52,11 +52,11 @@ class _Member:
 
 class _EventPlayer:
     def __init__(self):
-        self.destroyed = False
+        self.disconnected = False
         self.pinged = 0
 
-    async def destroy(self, notify=True):
-        self.destroyed = True
+    async def on_voice_disconnected(self):
+        self.disconnected = True
 
     def on_voice_members_changed(self):
         self.pinged += 1
@@ -73,18 +73,18 @@ def _registry_with_player(gid=1):
     return reg, player
 
 
-async def test_bot_disconnect_destroys_player():
+async def test_bot_disconnect_is_routed_to_player():
     reg, player = _registry_with_player()
     member = _Member(99, _Guild(1))
     await reg.notify_voice_state(member, _VoiceState("음성1"), _VoiceState(None), bot_user_id=99)
-    assert player.destroyed is True
+    assert player.disconnected is True
 
 
 async def test_member_change_pings_player():
     reg, player = _registry_with_player()
     member = _Member(5, _Guild(1))
     await reg.notify_voice_state(member, _VoiceState("음성1"), _VoiceState(None), bot_user_id=99)
-    assert player.destroyed is False
+    assert player.disconnected is False
     assert player.pinged == 1
 
 

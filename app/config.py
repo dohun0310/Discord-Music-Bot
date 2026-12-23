@@ -24,6 +24,7 @@ class Settings:
     opus_signal_type: str = "music"  # 음악 최적화 Opus 시그널 타입 (auto/voice/music)
     stream_url_ttl: int = 14400      # 스트림 URL 신선도(초). 초과 시 재생 전 재해석
     max_consecutive_failures: int = 5  # 연속 재생 실패 시 중단 임계값
+    voice_recovery_timeout: float = 15.0  # 끊긴 음성 연결을 discord.py가 복구하기를 기다리는 시간(초)
 
     @classmethod
     def from_env(cls) -> "Settings":
