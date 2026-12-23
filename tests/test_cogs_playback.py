@@ -70,7 +70,7 @@ def guild():
 
 async def test_connects_when_no_voice_client(guild):
     channel = _VoiceChannel(guild, "보이스A")
-    voice_client = await connect_voice(guild, channel)
+    voice_client = await connect_voice(guild, channel, recovery_timeout=1.0)
     assert channel.connect_calls == 1
     assert voice_client is guild.voice_client
 
@@ -79,7 +79,7 @@ async def test_reuses_connected_leftover_in_same_channel(guild):
     channel = _VoiceChannel(guild, "보이스A")
     leftover = _VoiceClient(guild, channel)
     guild.voice_client = leftover
-    assert await connect_voice(guild, channel) is leftover
+    assert await connect_voice(guild, channel, recovery_timeout=1.0) is leftover
     assert channel.connect_calls == 0
     assert leftover.calls == []
 
@@ -89,7 +89,7 @@ async def test_moves_connected_leftover_to_user_channel(guild):
     new = _VoiceChannel(guild, "보이스B")
     leftover = _VoiceClient(guild, old)
     guild.voice_client = leftover
-    assert await connect_voice(guild, new) is leftover
+    assert await connect_voice(guild, new, recovery_timeout=1.0) is leftover
     assert leftover.calls == [("move_to", new)]
     assert new.connect_calls == 0
 
@@ -103,7 +103,7 @@ async def test_failed_move_raises(guild):
     new = _VoiceChannel(guild, "보이스B")
     guild.voice_client = _StuckVoiceClient(guild, old)
     with pytest.raises(RuntimeError):
-        await connect_voice(guild, new)
+        await connect_voice(guild, new, recovery_timeout=1.0)
 
 
 async def test_waits_for_reconnecting_leftover_and_reuses_it(guild):
@@ -157,6 +157,9 @@ class _Player:
 
     def is_connected(self):
         return self.voice_client.is_connected()
+
+    async def wait_for_reconnect(self):
+        return self.is_connected()
 
     @property
     def voice_channel(self):
