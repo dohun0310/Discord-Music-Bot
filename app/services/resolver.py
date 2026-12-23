@@ -7,12 +7,15 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import re
+import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from typing import Any, Optional, Protocol, Union
+from urllib.parse import urlparse
 
 import yt_dlp
 
@@ -32,9 +35,6 @@ DEFAULT_YTDL_OPTIONS: dict[str, Any] = {
     "default_search": "auto",
     "source_address": "0.0.0.0",
     "extractor_args": {"youtube": {"player_client": ["visionos"]}},
-    # YouTube 추출기만 쓴다. generic, Mediasite처럼 임의 주소에 요청을 보내는 추출기로
-    # 내부망 주소에 접근(SSRF)하지 못하게 한다.
-    "allowed_extractors": ["youtube.*"],
 }
 
 _REQUIRED_KEYS = ("url", "title", "webpage_url")
@@ -54,6 +54,35 @@ def build_query(query: str) -> tuple[str, bool]:
     if _URL_WITHOUT_SCHEME.match(query):
         return "https://" + query, False
     return "ytsearch:" + query, True
+
+
+def _assert_public_host(url: str) -> None:
+    """URL의 호스트가 전역(공용) 주소인지 확인한다.
+
+    generic 추출기처럼 임의 호스트에 요청을 보내는 추출기로 내부망 주소에
+    접근하는 것(SSRF)을 막는다. 호스트가 IP 리터럴이 아니면 DNS로 조회하고,
+    나온 주소 중 하나라도 전역 주소가 아니면 요청 전에 거부한다.
+    """
+    host = urlparse(url).hostname
+    if not host:
+        return
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError as exc:
+        raise yt_dlp.utils.DownloadError(
+            f"주소를 확인할 수 없어 재생할 수 없습니다: {host}"
+        ) from exc
+    for info in infos:
+        try:
+            address = ipaddress.ip_address(info[4][0].split("%", 1)[0])
+        except ValueError as exc:
+            raise yt_dlp.utils.DownloadError(
+                f"주소를 확인할 수 없어 재생할 수 없습니다: {host}"
+            ) from exc
+        if not address.is_global:
+            raise yt_dlp.utils.DownloadError(
+                f"사설 또는 내부망 주소는 재생할 수 없습니다: {host}"
+            )
 
 
 @dataclass(frozen=True)
@@ -233,6 +262,7 @@ class YtDlpTrackResolver:
 
     async def resolve(self, query: str, requester: str) -> Optional[ResolveResult]:
         target, is_search = build_query(query)
+        _assert_public_host(target)
         # 플레이리스트는 곡마다 정보를 가져오므로 첫 배치만 작게 불러와 바로 응답하고,
         # 나머지는 재생하는 동안 PlaylistAutoLoader가 batch_size씩 불러온다.
         data, ytdl_logger = await self._extract_with_log(target, f"1-{self._first_batch_size}")
